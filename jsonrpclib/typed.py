@@ -16,7 +16,7 @@ enabled; Python 2.7 functions have no annotations, so nothing changes there.
 :authors: Thomas Calmant
 :copyright: Copyright 2026, Thomas Calmant
 :license: Apache License 2.0
-:version: 1.2.1
+:version: 1.3.0
 
 ..
 
@@ -86,7 +86,7 @@ SUPPORTED = sys.version_info >= (3, 8)
 # ------------------------------------------------------------------------------
 
 # Module version
-__version_info__ = (1, 2, 1)
+__version_info__ = (1, 3, 0)
 __version__ = ".".join(str(x) for x in __version_info__)
 
 # Documentation strings format
