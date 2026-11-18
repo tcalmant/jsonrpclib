@@ -91,7 +91,8 @@ line-length = 80
 # isort (I) and flake8-simplify (SIM). The pyupgrade (UP) family is
 # deliberately NOT selected: its rewrites (f-strings, dropping `object` bases,
 # removing __future__/py2 import shims) break Python 2.7, which the 1.x line
-# still supports. That cleanup belongs to the 2.x line.
+# still supports. That cleanup belongs to the 2.x line (aio.py and
+# test_aio.py, Python 3 only, already use the modern syntax).
 select = ["E", "F", "I", "SIM"]
 ignore = [
     # contextlib.suppress() does not exist before Python 3.4

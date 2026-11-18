@@ -24,6 +24,7 @@ This library is licensed under the terms of the [Apache Software License 2.0](ht
 installation
 client
 server
+asyncio
 class_translation
 ```
 
