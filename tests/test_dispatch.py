@@ -130,6 +130,16 @@ class DispatchMethodTests(unittest.TestCase):
 
         self.assertEqual(-32603, answer["error"]["code"])
         self.assertNotIn("No luck", answer["error"]["message"])
+        # The error answers the request: same ID
+        self.assertEqual(1, answer["id"])
+
+        # A notification is never answered, even with an error
+        self.assertEqual(
+            "",
+            self.dispatcher._marshaled_dispatch(
+                make_request("whatever", rpcid=None), failing_dispatch
+            ),
+        )
 
 
 # ------------------------------------------------------------------------------
@@ -145,12 +155,12 @@ class RequestLimitsTests(unittest.TestCase):
         Tests that a batch larger than MAX_BATCH_SIZE is refused as a whole,
         unless the limit is 0
         """
-        import jsonrpclib.SimpleJSONRPCServer as server_module
+        import jsonrpclib.dispatcher as dispatcher_module
 
         dispatcher = SimpleJSONRPCDispatcher()
         dispatcher.register_function(lambda: "pong", "ping")
         dispatcher.register_multicall_functions()
-        limit = server_module.MAX_BATCH_SIZE
+        limit = dispatcher_module.MAX_BATCH_SIZE
         for size, max_size, accepted in (
             (10, limit, True),
             (limit + 1, limit, False),
@@ -171,13 +181,13 @@ class RequestLimitsTests(unittest.TestCase):
                 with sub_test(
                     self, size=size, limit=max_size, batch=request is batch
                 ):
-                    server_module.MAX_BATCH_SIZE = max_size
+                    dispatcher_module.MAX_BATCH_SIZE = max_size
                     try:
                         response = json.loads(
                             dispatcher._marshaled_dispatch(json.dumps(request))
                         )
                     finally:
-                        server_module.MAX_BATCH_SIZE = limit
+                        dispatcher_module.MAX_BATCH_SIZE = limit
                     if accepted:
                         if request is multicall:
                             response = response["result"]
