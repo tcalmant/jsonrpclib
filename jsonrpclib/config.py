@@ -75,6 +75,7 @@ class Config(object):
         serialize_handlers=None,
         allow_dynamic_classes=False,
         send_exception_details=False,
+        use_annotations=False,
         allow_nan=False,
         allow_private_attributes=False,
         check_response_id=True,
@@ -109,6 +110,12 @@ class Config(object):
                                        messages: keep it to False outside of
                                        development. The details are always
                                        written to the logs.
+        :param use_annotations: Convert and check the parameters of a call
+                                against the annotations of the called
+                                function or method (Python 3.8+, see the
+                                jsonrpclib.typed module). Badly typed
+                                parameters are refused with an Invalid
+                                params error.
         :param allow_nan: Accept and send the NaN, Infinity and -Infinity
                           numbers, and non-finite Decimal values. They are not
                           JSON, and they pass any comparison-based check (an
@@ -152,6 +159,16 @@ class Config(object):
         # This gives any caller the file paths, the source lines and the
         # exception messages of the server: only enable it while developing.
         self.send_exception_details = send_exception_details
+
+        # Set to True to convert the parameters of a call to the types
+        # annotated on the called function: the server's signature chooses
+        # the type, not the peer. Off by default for compatibility.
+        self.use_annotations = use_annotations
+
+        # Functions converting a JSON value to an instance of a class, by
+        # class, used by the annotation-based conversion instead of its own
+        # rules (see jsonrpclib.typed.restoring())
+        self.converters = {}
 
         # Set to True to accept and send non-finite numbers (NaN, Infinity)
         self.allow_nan = allow_nan
@@ -197,12 +214,14 @@ class Config(object):
             None,
             self.allow_dynamic_classes,
             self.send_exception_details,
+            self.use_annotations,
             self.allow_nan,
             self.allow_private_attributes,
             self.check_response_id,
         )
         new_config.classes = self.classes.copy()
         new_config.serialize_handlers = self.serialize_handlers.copy()
+        new_config.converters = self.converters.copy()
         return new_config
 
 

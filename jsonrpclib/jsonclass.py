@@ -31,6 +31,12 @@ import logging
 import re
 import sys
 
+try:
+    import dataclasses
+except ImportError:
+    # Python < 3.7: utils.is_dataclass() is always False
+    pass
+
 # Local package
 import jsonrpclib.config
 import jsonrpclib.jsonlib as jsonlib
@@ -163,6 +169,14 @@ def _slots_finder(clazz, fields_set):
         _slots_finder(base_class, fields_set)
 
 
+def _is_frozen(cls):
+    """
+    Tells if a dataclass is frozen (the parameters given to @dataclass are
+    kept in __dataclass_params__ since Python 3.7)
+    """
+    return cls.__dataclass_params__.frozen
+
+
 def _find_fields(obj):
     """
     Returns the names of the fields of the given object
@@ -276,6 +290,40 @@ def dump(
         else:
             # v1 Pydantic
             return_obj["__jsonclass__"].append(obj.dict())
+    elif utils.is_dataclass(obj) and not isinstance(obj, type):
+        # Constructor arguments: the fields given to __init__
+        ignore_list = getattr(obj, ignore_attribute, []) + ignore
+        fields = [
+            field
+            for field in dataclasses.fields(obj)
+            if field.name not in ignore_list
+            and (
+                config.allow_private_attributes
+                or not field.name.startswith("_")
+            )
+        ]
+        values = {
+            field.name: dump(
+                getattr(obj, field.name),
+                serialize_method,
+                ignore_attribute,
+                ignore,
+                config,
+            )
+            for field in fields
+            if field.init or not _is_frozen(type(obj))
+        }
+        return_obj["__jsonclass__"].append(
+            {field.name: values[field.name] for field in fields if field.init}
+        )
+        # The other fields at the top level, set after the construction as
+        # for any object (the format of the 1.2 clients). A frozen class
+        # computes them in __post_init__: they are not sent.
+        return_obj.update(
+            (name, value)
+            for name, value in values.items()
+            if name not in return_obj["__jsonclass__"][1]
+        )
     else:
         # Otherwise, try to figure it out
         # Obviously, we can't assume to know anything about the
@@ -405,10 +453,14 @@ def load(obj, classes=None, config=jsonrpclib.config.DEFAULT):
     if isinstance(obj, utils.PRIMITIVE_TYPES):
         return obj
 
-    # List, set or tuple
-    elif isinstance(obj, utils.ITERABLE_TYPES):
-        # This comes from a JSON parser, so it can only be a list...
+    # List, set or tuple. The exact types: what the JSON parser gives, and
+    # local values. A subclass is an object already built (translation
+    # applied twice): kept as is, as any other object.
+    elif type(obj) in utils.ITERABLE_TYPES:
         return [load(entry, classes, config) for entry in obj]
+
+    elif type(obj) is not utils.DictType:
+        return obj
 
     # Otherwise, it's a dict type
     elif "__jsonclass__" not in obj:
@@ -432,6 +484,29 @@ def load(obj, classes=None, config=jsonrpclib.config.DEFAULT):
 
     # Load the class
     json_class = _load_class(json_module_clean, classes, config)
+
+    if utils.is_dataclass(json_class):
+        # Rebuild the nested objects dumped in the constructor arguments
+        params = load(params, classes, config)
+        if isinstance(params, utils.DictType) and (
+            not config.allow_private_attributes
+        ):
+            # Internal state, as the attributes set after the construction
+            params = {
+                key: value
+                for key, value in params.items()
+                if not key.startswith("_")
+            }
+        elif isinstance(params, utils.ListType) and (
+            not config.allow_private_attributes
+        ):
+            names = list(inspect.signature(json_class).parameters)
+            if any(name.startswith("_") for name in names[: len(params)]):
+                raise TranslationError(
+                    "Private argument of {0} given by position".format(
+                        json_class.__name__
+                    )
+                )
 
     # Create the object
     if not isinstance(params, (utils.ListType, utils.DictType)):
@@ -482,20 +557,32 @@ def load(obj, classes=None, config=jsonrpclib.config.DEFAULT):
             "Error instantiating {0}: {1}".format(json_class.__name__, ex)
         )
 
+    skipped = ()
+    if utils.is_dataclass(json_class) and _is_frozen(json_class):
+        # Computed by __post_init__: recomputed, not taken from the peer
+        skipped = {
+            field.name
+            for field in dataclasses.fields(json_class)
+            if not field.init
+        }
+
     # Remove the class information, as it must be ignored during the
     # reconstruction of the object
     raw_jsonclass = obj.pop("__jsonclass__")
+    try:
+        for key, value in obj.items():
+            if key in skipped:
+                continue
+            if not config.allow_private_attributes and key.startswith("_"):
+                # The peer must not set the internal state (__dict__, ...)
+                continue
 
-    for key, value in obj.items():
-        if not config.allow_private_attributes and key.startswith("_"):
-            # The peer must not set the internal state (__dict__, ...)
-            continue
-
-        # Recursive loading
-        setattr(new_obj, key, load(value, classes, config))
-
-    # Restore the class information for further usage
-    obj["__jsonclass__"] = raw_jsonclass
+            # Recursive loading
+            setattr(new_obj, key, load(value, classes, config))
+    finally:
+        # Restore the class information for further usage, even on error:
+        # the caller may try another conversion
+        obj["__jsonclass__"] = raw_jsonclass
 
     if utils.is_decimal(new_obj):
         # Once the attributes are set: the Decimal of Python 2.7 lets them

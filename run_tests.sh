@@ -69,8 +69,8 @@ run_python() {
     fi
 }
 
-# test_pydantic.py uses type annotations, so it cannot even be imported on
-# Python 2 (SyntaxError). On Python 3 it self-skips when Pydantic is missing,
+# test_pydantic.py and test_typed.py use type annotations, so they cannot even
+# be imported on Python 2 (SyntaxError). On Python 3 it self-skips when Pydantic is missing,
 # so it is always safe to collect there.
 python_is_py3() {
     run_python -c 'import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)' \
@@ -99,8 +99,8 @@ then
     fi
     EXTRA_ARGS=()
 else
-    echo "Python 2: ignoring the Pydantic tests (they use annotations)"
-    EXTRA_ARGS=("--ignore" "tests/test_pydantic.py")
+    echo "Python 2: ignoring the Pydantic and typed tests (annotations)"
+    EXTRA_ARGS=("--ignore" "tests/test_pydantic.py" "--ignore" "tests/test_typed.py")
 fi
 
 echo "Initial tests..."

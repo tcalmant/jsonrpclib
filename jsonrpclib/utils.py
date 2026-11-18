@@ -163,6 +163,33 @@ except ImportError:
 
 
 # ------------------------------------------------------------------------------
+# Dataclasses
+
+try:
+    import dataclasses
+
+    def is_dataclass(obj):
+        """
+        Checks if an object is a dataclass instance or a dataclass
+
+        :param obj: Object to test
+        :return: True if the object is a dataclass or one of its instances
+        """
+        return dataclasses.is_dataclass(obj)
+
+except ImportError:
+    # Dataclasses were introduced in Python 3.7
+    def is_dataclass(obj):  # pylint: disable=unused-argument
+        """
+        Before Python 3.7, dataclasses didn't exist.
+
+        :param obj: Object to test
+        :return: Always False
+        """
+        return False
+
+
+# ------------------------------------------------------------------------------
 # Common
 
 DictType = dict

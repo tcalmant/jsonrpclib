@@ -37,6 +37,7 @@ import uuid
 import jsonrpclib.config
 import jsonrpclib.jsonclass as jsonclass
 import jsonrpclib.jsonlib as jsonlib
+import jsonrpclib.typed as typed
 import jsonrpclib.utils as utils
 
 # ------------------------------------------------------------------------------
@@ -378,6 +379,11 @@ def dump(
     if config.use_jsonclass:
         # Use jsonclass to convert the parameters
         params = jsonclass.dump(params, config=config)
+    else:
+        # Dataclasses as plain dictionaries, whatever the JSON library
+        params = typed.dump(
+            params, config.ignore_attribute, config.allow_private_attributes
+        )
 
     if not config.allow_nan:
         # Not all JSON libraries refuse them

@@ -720,3 +720,32 @@ class SerializationTests(unittest.TestCase):
 
         self.assertIsInstance(reloaded, SerializableBean)
         self.assertEqual(SerializableBean(1, 2), reloaded)
+
+    def test_load_failure_keeps_the_entry(self):
+        """
+        Tests that a failed load leaves the dictionary as it was received
+        """
+        self.config.classes.add(SlotBean)
+        obj = {"__jsonclass__": ["SlotBean", []], "unknown": 1}
+        self.assertRaises(AttributeError, load, obj, config=self.config)
+        self.assertEqual({"__jsonclass__": ["SlotBean", []], "unknown": 1}, obj)
+
+    def test_load_built_objects(self):
+        """
+        Tests that loading what was already loaded changes nothing
+        """
+        self.config.classes.add(SlotBean)
+        bean = load({"__jsonclass__": ["SlotBean", []]}, config=self.config)
+        for value in (bean, [bean, {"a": bean}], {"a": [bean]}):
+            self.assertEqual(load(value, config=self.config), value)
+        self.assertIs(load(bean, config=self.config), bean)
+
+        # Instances of subclasses of the JSON containers are objects too
+        class Bag(dict):
+            pass
+
+        class Tags(list):
+            pass
+
+        for value in (Bag(a=1), Tags([1])):
+            self.assertIs(load(value, config=self.config), value)

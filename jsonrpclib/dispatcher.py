@@ -56,6 +56,7 @@ except (ImportError, AttributeError):
 # Local modules
 import jsonrpclib.config
 import jsonrpclib.jsonclass as jsonclass
+import jsonrpclib.typed as typed
 import jsonrpclib.utils as utils
 from jsonrpclib.protocol import Fault
 
@@ -78,6 +79,34 @@ MAX_BATCH_SIZE = 1000
 
 # Maximum number of characters of a request quoted back in an error message
 MAX_ECHOED_REQUEST_SIZE = 256
+
+# ------------------------------------------------------------------------------
+
+
+def _loader(config):
+    """
+    Prepares the deferred class translation of a call
+    """
+    return lambda value: jsonclass.load(value, config.classes, config)
+
+
+def _invalid_params_fault(ex, config):
+    """
+    Prepares the fault of a call with invalid parameters
+
+    :param ex: The ConversionError or TypeError (its message names the
+               parameter)
+    :param config: Request-specific configuration
+    :return: A Fault
+    """
+    # Bounded: the name of an unexpected parameter is chosen by the peer
+    message = _echoed_request(str(ex))
+    # repr(): the message may hold control characters chosen by the peer
+    _logger.warning("Invalid call parameters: %r", message)
+    return Fault(
+        -32602, "Invalid parameters: {0}".format(message), config=config
+    )
+
 
 # ------------------------------------------------------------------------------
 
@@ -404,13 +433,19 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
         :return: A (request, fault) tuple: fault is None if the data could be
                  parsed, else the Fault to send back
         """
+        config = self.json_config
+        if self._defers():
+            # Translated per call, once the annotations are known
+            config = config.copy()
+            config.use_jsonclass = False
+
         try:
-            return jsonrpclib.loads(data, self.json_config), None
+            request = jsonrpclib.loads(data, config)
         except Exception as ex:
-            # Parsing/loading error. Only the messages of the class translation
-            # are quoted, unless explicitly allowed: a constructor of a
-            # registered class may describe the server. The message may quote
-            # the request: bounded.
+            # Parsing/loading error. Only the messages of the library are
+            # quoted, unless explicitly allowed: a constructor of a registered
+            # class may describe the server. The message may quote the
+            # request: bounded.
             detail = _echoed_request(str(ex))
             fault = Fault(
                 -32700,
@@ -432,6 +467,60 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
                 "Error parsing request: %s (%r)", type(ex).__name__, detail
             )
             return None, fault
+
+        return request, None
+
+    def _defers(self):
+        """
+        Tests if the class translation waits for each call: on load,
+        jsonclass would build objects before the annotations can choose. The
+        decision comes from the configuration, not from the request: a caller
+        can copy or rebuild a request between the steps, the translation
+        being idempotent.
+        """
+        return (
+            self.json_config.use_jsonclass
+            and self.json_config.use_annotations
+            and typed.SUPPORTED
+            and not self._overrides_params_methods()
+        )
+
+    def _overrides_params_methods(self):
+        """
+        Tests if a subclass overrides a method receiving the parameters of a
+        call: it expects them translated, so the translation isn't deferred
+        """
+        cls = type(self)
+        return any(
+            getattr(cls, name) is not getattr(SimpleJSONRPCDispatcher, name)
+            for name in (
+                "_unmarshaled_dispatch",
+                "_marshaled_single_dispatch",
+                "_dispatch",
+            )
+        )
+
+    def _translated(self, params, config):
+        """
+        Applies the deferred class translation to the whole parameters of a
+        call, for a dispatcher which has no signature to read
+
+        :param params: The parameters of the call
+        :param config: Request-specific configuration
+        :return: A (parameters, fault) tuple: fault is None on success
+        """
+        if not self._defers():
+            return params, None
+
+        try:
+            params = typed._load(params, "params", _loader(config))
+            if not isinstance(params, (utils.ListType, utils.DictType)):
+                # The parameters themselves were a __jsonclass__ entry
+                raise typed.ConversionError("params", "not a list or a dict")
+        except typed.ConversionError as ex:
+            return None, _invalid_params_fault(ex, config)
+
+        return params, None
 
     def _marshal_response(self, response):
         """
@@ -564,6 +653,11 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
         # Prepare a request-specific configuration
         config = self._request_config(request)
 
+        if dispatch_method is not None:
+            params, fault = self._translated(params, config)
+            if fault is not None:
+                return self._build_response(request, fault, config)
+
         if (
             self._is_notification(request)
             and self.__notification_pool is not None
@@ -674,6 +768,9 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
                 # AttributeError it raises must not bypass it
                 custom_dispatch = getattr(self.instance, "_dispatch", None)
                 if custom_dispatch is not None:
+                    params, fault = self._translated(params, config)
+                    if fault is not None:
+                        return fault
                     try:
                         return custom_dispatch(method, params)
                     except AttributeError:
@@ -699,6 +796,29 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
                         pass
 
         if func is not None:
+            if func == self.system_multicall:
+                # Each of its calls translates its own parameters: built here,
+                # the objects would be accepted as is by the annotations
+                pass
+            elif not config.use_annotations:
+                # A request configuration may turn the annotations off
+                params, fault = self._translated(params, config)
+                if fault is not None:
+                    return fault
+            else:
+                loader = _loader(config) if self._defers() else None
+                try:
+                    params = typed.convert_params(
+                        func,
+                        params,
+                        config.converters,
+                        loader,
+                        config.allow_private_attributes,
+                    )
+                except typed.ConversionError as ex:
+                    # The message names the parameter, not its value
+                    return _invalid_params_fault(ex, config)
+
             try:
                 # Call the method
                 if isinstance(params, utils.ListType):
@@ -714,16 +834,8 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
                         "calling method {0!r}".format(_echoed_request(method)),
                     )
 
-                # The parameters are wrong. Bounded: the name of an
-                # unexpected parameter is chosen by the peer
-                message = _echoed_request(str(ex))
-                # repr(): the message may hold control characters
-                _logger.warning("Invalid call parameters: %r", message)
-                return Fault(
-                    -32602,
-                    "Invalid parameters: {0}".format(message),
-                    config=config,
-                )
+                # The parameters are wrong
+                return _invalid_params_fault(ex, config)
             except Exception:
                 # Method exception.
                 # KeyboardInterrupt and SystemExit are let through: they mean
