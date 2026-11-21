@@ -73,12 +73,9 @@ __docformat__ = "restructuredtext en"
 # existing logging configurations still apply
 _logger = logging.getLogger("jsonrpclib.SimpleJSONRPCServer")
 
-# Maximum number of requests in a batch, or of calls in a system.multicall
-# (0 means unlimited)
-MAX_BATCH_SIZE = 1000
-
-# Maximum number of characters of a request quoted back in an error message
+# Deprecated: use Config.max_echoed_request_size
 MAX_ECHOED_REQUEST_SIZE = 256
+_DEFAULT_ECHOED_REQUEST_SIZE = 256
 
 # ------------------------------------------------------------------------------
 
@@ -100,7 +97,7 @@ def _invalid_params_fault(ex, config):
     :return: A Fault
     """
     # Bounded: the name of an unexpected parameter is chosen by the peer
-    message = _echoed_request(str(ex))
+    message = _echoed_request(str(ex), config)
     # repr(): the message may hold control characters chosen by the peer
     _logger.warning("Invalid call parameters: %r", message)
     return Fault(
@@ -150,7 +147,7 @@ def get_version(request):
     return None
 
 
-def _echoed_request(content):
+def _echoed_request(content, config):
     """
     Prepares the representation of a request to quote back in an error message.
 
@@ -159,9 +156,24 @@ def _echoed_request(content):
     back and in the logs.
 
     :param content: The raw request, or the parsed request dictionary
-    :return: A string of at most MAX_ECHOED_REQUEST_SIZE characters, plus the
-             indication of what was left out
+    :param config: A JSONRPClib Config instance
+    :return: A string of at most config.max_echoed_request_size characters,
+             plus the indication of what was left out
     """
+    max_size = config.max_echoed_request_size
+    if max_size == _DEFAULT_ECHOED_REQUEST_SIZE:
+        # 1.2 was configured by changing the module constant, re-exported by
+        # SimpleJSONRPCServer: a changed one still applies until the Config
+        # sets its own value
+        legacy = sys.modules.get("jsonrpclib.SimpleJSONRPCServer")
+        for value in (
+            getattr(legacy, "MAX_ECHOED_REQUEST_SIZE", max_size),
+            MAX_ECHOED_REQUEST_SIZE,
+        ):
+            if value != _DEFAULT_ECHOED_REQUEST_SIZE:
+                max_size = value
+                break
+
     if not isinstance(content, utils.STRING_TYPES):
         try:
             content = "{0}".format(content)
@@ -170,15 +182,12 @@ def _echoed_request(content):
             # beyond the stack
             content = "(too deeply nested)"
 
-    if len(content) <= MAX_ECHOED_REQUEST_SIZE:
+    if len(content) <= max_size:
         return content
 
     # The % operator, here and in the messages quoting the peer: unlike
     # str.format(), it accepts a non-ASCII unicode argument on Python 2.7
-    return "%s... (%d characters)" % (
-        content[:MAX_ECHOED_REQUEST_SIZE],
-        len(content),
-    )
+    return "%s... (%d characters)" % (content[:max_size], len(content))
 
 
 def _server_error_fault(config, context):
@@ -253,7 +262,9 @@ def validate_request(request, json_config):
     if not version:
         fault = Fault(
             -32600,
-            "Request {0} invalid.".format(_echoed_request(request)),
+            "Request {0} invalid.".format(
+                _echoed_request(request, json_config)
+            ),
             rpcid=rpcid,
             config=json_config,
         )
@@ -306,6 +317,17 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
     instanced directly when used by SimpleJSONRPCServer.
     """
 
+    @property
+    def _max_batch_size(self):
+        """
+        Maximum number of requests in a batch or calls in a system.multicall
+        (0 means unlimited)
+        """
+        # The 1.2 setting, SimpleJSONRPCServer.MAX_BATCH_SIZE, read at each
+        # request once that module is loaded (it imports this one)
+        server = sys.modules.get("jsonrpclib.SimpleJSONRPCServer")
+        return getattr(server, "MAX_BATCH_SIZE", 1000)
+
     def __init__(self, encoding=None, config=jsonrpclib.config.DEFAULT):
         """
         Sets up the dispatcher with the given encoding.
@@ -348,10 +370,11 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
 
         # A list SHOULD be a batch, by spec
         is_batch = isinstance(request, utils.ListType)
-        if is_batch and MAX_BATCH_SIZE and len(request) > MAX_BATCH_SIZE:
+        max_size = self._max_batch_size
+        if is_batch and max_size and len(request) > max_size:
             fault = Fault(
                 -32600,
-                "Batch of more than {0} requests.".format(MAX_BATCH_SIZE),
+                "Batch of more than {0} requests.".format(max_size),
                 config=self.json_config,
             )
             _logger.warning("Batch too large: %d requests", len(request))
@@ -397,8 +420,8 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
 
         responses = [resp for resp in responses if resp is not None]
         if not responses:
-            # No non-None result
-            _logger.error("No result in Multicall")
+            # A batch of notifications: nothing to answer, by spec
+            _logger.debug("No result in Multicall")
             raise NoMulticallResult("No result")
 
         return responses
@@ -423,6 +446,8 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
             )
             for req_entry, error in entries
         ]
+        # An overridden _marshaled_single_dispatch may return a Fault, as in 1.2
+        responses = [r.dump() if isinstance(r, Fault) else r for r in responses]
         return self._merge_responses(is_batch, responses)
 
     def _parse_request(self, data):
@@ -442,16 +467,16 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
         try:
             request = jsonrpclib.loads(data, config)
         except Exception as ex:
-            # Parsing/loading error. Only the messages of the library are
-            # quoted, unless explicitly allowed: a constructor of a registered
-            # class may describe the server. The message may quote the
-            # request: bounded.
-            detail = _echoed_request(str(ex))
+            # Parsing/loading error. Only the messages of the class translation
+            # are quoted, unless explicitly allowed: a constructor of a
+            # registered class may describe the server. The message may quote
+            # the request: bounded.
+            detail = _echoed_request(str(ex), self.json_config)
             fault = Fault(
                 -32700,
                 "Request %s invalid. (%s%s)"
                 % (
-                    _echoed_request(data),
+                    _echoed_request(data, self.json_config),
                     type(ex).__name__,
                     (
                         ":" + detail
@@ -738,7 +763,7 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
             # notification
             response = _server_error_fault(
                 config,
-                "calling method {0!r}".format(_echoed_request(method)),
+                "calling method {0!r}".format(_echoed_request(method, config)),
             )
 
         return self._build_response(request, response, config)
@@ -749,10 +774,11 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
         SimpleXMLRPCDispatcher.system_multicall)
         """
         config = self.json_config
-        if MAX_BATCH_SIZE and len(call_list) > MAX_BATCH_SIZE:
+        max_size = self._max_batch_size
+        if max_size and len(call_list) > max_size:
             return Fault(
                 -32600,
-                "Multicall of more than {0} calls.".format(MAX_BATCH_SIZE),
+                "Multicall of more than {0} calls.".format(max_size),
                 config=config,
             )
 
@@ -781,7 +807,9 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
             except Exception:
                 result = _server_error_fault(
                     config,
-                    "calling method {0!r}".format(_echoed_request(method)),
+                    "calling method {0!r}".format(
+                        _echoed_request(method, config)
+                    ),
                 )
 
             if isinstance(result, (Fault, xmlrpcserver.Fault)):
@@ -882,7 +910,9 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
                     # arguments: an internal detail
                     return _server_error_fault(
                         config,
-                        "calling method {0!r}".format(_echoed_request(method)),
+                        "calling method {0!r}".format(
+                            _echoed_request(method, config)
+                        ),
                     )
 
                 # The parameters are wrong
@@ -893,14 +923,18 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
                 # the server is being stopped, not that the call failed
                 return _server_error_fault(
                     config,
-                    "calling method {0!r}".format(_echoed_request(method)),
+                    "calling method {0!r}".format(
+                        _echoed_request(method, config)
+                    ),
                 )
         else:
             # Unknown method
             fault = Fault(
                 -32601,
-                "Method %s not supported." % _echoed_request(method),
+                "Method %s not supported." % _echoed_request(method, config),
                 config=config,
             )
-            _logger.warning("Unknown method: %r", _echoed_request(method))
+            _logger.warning(
+                "Unknown method: %r", _echoed_request(method, config)
+            )
             return fault

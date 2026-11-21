@@ -61,7 +61,7 @@ class Config(object):
     This is pretty much used exclusively for the 'jsonclass'
     functionality... set use_jsonclass to False to turn it off.
     You can change serialize_method and ignore_attribute, or use
-    the local_classes.add(class) to include "local" classes.
+    the classes.add(class) to include "local" classes.
     """
 
     def __init__(
@@ -75,10 +75,11 @@ class Config(object):
         serialize_handlers=None,
         allow_dynamic_classes=False,
         send_exception_details=False,
-        use_annotations=False,
         allow_nan=False,
         allow_private_attributes=False,
         check_response_id=True,
+        use_annotations=False,
+        max_echoed_request_size=256,
     ):
         """
         Sets up a configuration of JSONRPClib
@@ -110,12 +111,6 @@ class Config(object):
                                        messages: keep it to False outside of
                                        development. The details are always
                                        written to the logs.
-        :param use_annotations: Convert and check the parameters of a call
-                                against the annotations of the called
-                                function or method (Python 3.8+, see the
-                                jsonrpclib.typed module). Badly typed
-                                parameters are refused with an Invalid
-                                params error.
         :param allow_nan: Accept and send the NaN, Infinity and -Infinity
                           numbers, and non-finite Decimal values. They are not
                           JSON, and they pass any comparison-based check (an
@@ -126,6 +121,15 @@ class Config(object):
         :param check_response_id: Check that the ID of a response matches the
                                   one of its request, and match the responses
                                   of a batch by ID instead of by position.
+        :param use_annotations: Convert and check the parameters of a call
+                                against the annotations of the called
+                                function or method (Python 3.8+, see the
+                                jsonrpclib.typed module). Badly typed
+                                parameters are refused with an Invalid
+                                params error.
+        :param max_echoed_request_size: Maximum number of characters of an
+                                        invalid request quoted back in the
+                                        error sent to the peer and in the logs
         """
         # JSON-RPC specification
         self.version = version
@@ -160,16 +164,6 @@ class Config(object):
         # exception messages of the server: only enable it while developing.
         self.send_exception_details = send_exception_details
 
-        # Set to True to convert the parameters of a call to the types
-        # annotated on the called function: the server's signature chooses
-        # the type, not the peer. Off by default for compatibility.
-        self.use_annotations = use_annotations
-
-        # Functions converting a JSON value to an instance of a class, by
-        # class, used by the annotation-based conversion instead of its own
-        # rules (see jsonrpclib.typed.restoring())
-        self.converters = {}
-
         # Set to True to accept and send non-finite numbers (NaN, Infinity)
         self.allow_nan = allow_nan
 
@@ -180,6 +174,20 @@ class Config(object):
         # Set to False to accept responses whatever their ID, by position in
         # a batch
         self.check_response_id = check_response_id
+
+        # Set to True to convert the parameters of a call to the types
+        # annotated on the called function: the server's signature chooses
+        # the type, not the peer. Off by default for compatibility.
+        self.use_annotations = use_annotations
+
+        # Functions converting a JSON value to an instance of a class, by
+        # class, used by the annotation-based conversion instead of its own
+        # rules (see jsonrpclib.typed.restoring())
+        self.converters = {}
+
+        # The content of an invalid request is chosen by the peer: only its
+        # beginning is quoted back, to bound the answer and the log line
+        self.max_echoed_request_size = max_echoed_request_size
 
         # The serialize_method should be a string that references the
         # method on a custom class object which is responsible for
@@ -214,10 +222,11 @@ class Config(object):
             None,
             self.allow_dynamic_classes,
             self.send_exception_details,
-            self.use_annotations,
             self.allow_nan,
             self.allow_private_attributes,
             self.check_response_id,
+            self.use_annotations,
+            self.max_echoed_request_size,
         )
         new_config.classes = self.classes.copy()
         new_config.serialize_handlers = self.serialize_handlers.copy()

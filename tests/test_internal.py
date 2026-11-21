@@ -194,128 +194,6 @@ class InternalTests(unittest.TestCase):
 
         self.assertRaises(jsonrpclib.TransportError, badserver.foo)
 
-    def test_credentials_not_shown(self):
-        """
-        Tests that the password of the URL doesn't appear in the representation
-        of the proxy nor in the transport errors
-        """
-        client = jsonrpclib.ServerProxy(
-            "http://rpcuser:S3cretPass@localhost:{0}/nowhere".format(self.port)
-        )
-        for text in (repr(client), str(client)):
-            self.assertNotIn("S3cretPass", text)
-        self.assertIn("rpcuser:***@localhost", repr(client))
-        # Old-style class on Python 2.7: its name is not "instance"
-        self.assertTrue(repr(client).startswith("<ServerProxy "))
-
-        try:
-            client.ping()
-        except jsonrpclib.TransportError as ex:
-            for text in (str(ex), repr(ex), ex.url):
-                self.assertNotIn("S3cretPass", text)
-        else:
-            self.fail("No transport error")
-
-        # A raw "/" in the password makes the URI invalid
-        try:
-            jsonrpclib.ServerProxy("http://rpcuser:S3cr/etPass@localhost/")
-        except ValueError as ex:
-            self.assertNotIn("S3cr", str(ex))
-        else:
-            self.fail("Invalid URI accepted")
-
-    def test_non_finite_numbers(self):
-        """
-        Tests that NaN and Infinity are refused, in both directions, unless
-        explicitly allowed, as are the integers of too many digits
-        """
-        allow = jsonrpclib.config.Config(allow_nan=True)
-        stdlib = type(jsonrpclib.jsonlib.get_handler()) is (
-            jsonrpclib.jsonlib.JsonHandler
-        )
-        for literal in ("NaN", "Infinity", "-Infinity"):
-            data = '{{"jsonrpc": "2.0", "id": 1, "result": [1, {0}]}}'.format(
-                literal
-            )
-            value = float(literal.lower().replace("infinity", "inf"))
-            with sub_test(self, literal=literal):
-                self.assertRaises(ValueError, jsonrpclib.loads, data)
-                self.assertRaises(
-                    ValueError, jsonrpclib.dumps, [value], "method"
-                )
-                # Also in the data of an error
-                fault = jsonrpclib.Fault(-1, "error", data=[value])
-                self.assertRaises(ValueError, jsonrpclib.dumps, fault, rpcid=1)
-
-                # Explicitly allowed (when the JSON library parses them, as
-                # the standard one does)
-                try:
-                    result = jsonrpclib.loads(data, allow)
-                except ValueError:
-                    if stdlib:
-                        raise
-                else:
-                    self.assertEqual(2, len(result["result"]))
-                try:
-                    dumped = jsonrpclib.dumps([value], "method", config=allow)
-                except (ValueError, OverflowError):
-                    # Refused by the JSON library itself (simplejson, or
-                    # ujson on Python 2)
-                    if stdlib:
-                        raise
-                else:
-                    if stdlib:
-                        # Other libraries write their own literal (ujson: Inf)
-                        self.assertIn(literal, dumped)
-
-        # Integers of too many digits are refused: by Python itself since
-        # 3.11, by the library before (forced here to check it everywhere)
-        big = "1" * 4301
-        if stdlib:
-            self.assertRaises(
-                ValueError, jsonrpclib.loads, '{"id": 1, "result": ' + big + "}"
-            )
-        bounded = jsonrpclib.jsonlib.BOUNDED_DIGITS
-        jsonrpclib.jsonlib.BOUNDED_DIGITS = False
-        if bounded:
-            python_limit = sys.get_int_max_str_digits()
-            sys.set_int_max_str_digits(0)
-        try:
-            loads = jsonrpclib.jsonlib.JsonHandler().get_methods()[0]
-            self.assertRaises(ValueError, loads, "[" + big + "]")
-            self.assertEqual([-int(big[1:])], loads("[-" + big[1:] + "]"))
-        finally:
-            jsonrpclib.jsonlib.BOUNDED_DIGITS = bounded
-            if bounded:
-                sys.set_int_max_str_digits(python_limit)
-
-        # A cycle is visited once, then reported by the JSON library, instead
-        # of making the check loop forever
-        cycle = []
-        cycle.append(cycle)
-        plain = jsonrpclib.config.Config(use_jsonclass=False)
-
-        # Non-finite Decimal values are refused without class translation
-        # too, whatever the JSON library, with the ones no float can hold
-        for value in ("NaN", "Infinity", "1E+400"):
-            with sub_test(self, decimal=value):
-                self.assertRaises(
-                    ValueError,
-                    jsonrpclib.dumps,
-                    [decimal.Decimal(value)],
-                    "m",
-                    config=plain,
-                )
-
-        # The type of the error depends on the JSON library
-        self.assertRaises(
-            Exception,
-            jsonrpclib.dumps,
-            [cycle],
-            "m",
-            config=plain,
-        )
-
 
 # ------------------------------------------------------------------------------
 
@@ -515,6 +393,134 @@ class ClientSafetyTests(unittest.TestCase):
             self.assertLess(time.time() - start, 5)
         finally:
             listener.close()
+
+    def test_credentials_not_shown(self):
+        """
+        Tests that the password of the URL doesn't appear in the representation
+        of the proxy nor in the transport errors
+        """
+        server = UtilityServer().start("", 0)
+        try:
+            client = jsonrpclib.ServerProxy(
+                "http://rpcuser:S3cretPass@localhost:{0}/nowhere".format(
+                    server.get_port()
+                )
+            )
+            for text in (repr(client), str(client)):
+                self.assertNotIn("S3cretPass", text)
+            self.assertIn("rpcuser:***@localhost", repr(client))
+            # Old-style class on Python 2.7: its name is not "instance"
+            self.assertTrue(repr(client).startswith("<ServerProxy "))
+
+            try:
+                client.ping()
+            except jsonrpclib.TransportError as ex:
+                for text in (str(ex), repr(ex), ex.url):
+                    self.assertNotIn("S3cretPass", text)
+            else:
+                self.fail("No transport error")
+        finally:
+            server.stop()
+
+        # A raw "/" in the password makes the URI invalid
+        try:
+            jsonrpclib.ServerProxy("http://rpcuser:S3cr/etPass@localhost/")
+        except ValueError as ex:
+            self.assertNotIn("S3cr", str(ex))
+        else:
+            self.fail("Invalid URI accepted")
+
+    def test_non_finite_numbers(self):
+        """
+        Tests that NaN and Infinity are refused, in both directions, unless
+        explicitly allowed, as are the integers of too many digits
+        """
+        allow = jsonrpclib.config.Config(allow_nan=True)
+        stdlib = type(jsonrpclib.jsonlib.get_handler()) is (
+            jsonrpclib.jsonlib.JsonHandler
+        )
+        for literal in ("NaN", "Infinity", "-Infinity"):
+            data = '{{"jsonrpc": "2.0", "id": 1, "result": [1, {0}]}}'.format(
+                literal
+            )
+            value = float(literal.lower().replace("infinity", "inf"))
+            with sub_test(self, literal=literal):
+                self.assertRaises(ValueError, jsonrpclib.loads, data)
+                self.assertRaises(
+                    ValueError, jsonrpclib.dumps, [value], "method"
+                )
+                # Also in the data of an error
+                fault = jsonrpclib.Fault(-1, "error", data=[value])
+                self.assertRaises(ValueError, jsonrpclib.dumps, fault, rpcid=1)
+
+                # Explicitly allowed (when the JSON library parses them, as
+                # the standard one does)
+                try:
+                    result = jsonrpclib.loads(data, allow)
+                except ValueError:
+                    if stdlib:
+                        raise
+                else:
+                    self.assertEqual(2, len(result["result"]))
+                try:
+                    dumped = jsonrpclib.dumps([value], "method", config=allow)
+                except (ValueError, OverflowError):
+                    # Refused by the JSON library itself (simplejson, or
+                    # ujson on Python 2)
+                    if stdlib:
+                        raise
+                else:
+                    if stdlib:
+                        # Other libraries write their own literal (ujson: Inf)
+                        self.assertIn(literal, dumped)
+
+        # Integers of too many digits are refused: by Python itself since
+        # 3.11, by the library before (forced here to check it everywhere)
+        big = "1" * 4301
+        if stdlib:
+            self.assertRaises(
+                ValueError, jsonrpclib.loads, '{"id": 1, "result": ' + big + "}"
+            )
+        bounded = jsonrpclib.jsonlib.BOUNDED_DIGITS
+        jsonrpclib.jsonlib.BOUNDED_DIGITS = False
+        if bounded:
+            python_limit = sys.get_int_max_str_digits()
+            sys.set_int_max_str_digits(0)
+        try:
+            loads = jsonrpclib.jsonlib.JsonHandler().get_methods()[0]
+            self.assertRaises(ValueError, loads, "[" + big + "]")
+            self.assertEqual([-int(big[1:])], loads("[-" + big[1:] + "]"))
+        finally:
+            jsonrpclib.jsonlib.BOUNDED_DIGITS = bounded
+            if bounded:
+                sys.set_int_max_str_digits(python_limit)
+
+        # A cycle is visited once, then reported by the JSON library, instead
+        # of making the check loop forever
+        cycle = []
+        cycle.append(cycle)
+        plain = jsonrpclib.config.Config(use_jsonclass=False)
+
+        # Non-finite Decimal values are refused without class translation
+        # too, whatever the JSON library, with the ones no float can hold
+        for value in ("NaN", "Infinity", "1E+400"):
+            with sub_test(self, decimal=value):
+                self.assertRaises(
+                    ValueError,
+                    jsonrpclib.dumps,
+                    [decimal.Decimal(value)],
+                    "m",
+                    config=plain,
+                )
+
+        # The type of the error depends on the JSON library
+        self.assertRaises(
+            Exception,
+            jsonrpclib.dumps,
+            [cycle],
+            "m",
+            config=plain,
+        )
 
     def test_response_id_checked(self):
         """

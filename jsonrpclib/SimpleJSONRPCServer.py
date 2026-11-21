@@ -1,8 +1,8 @@
 #!/usr/bin/python
 # -- Content-Encoding: UTF-8 --
 """
-Defines a request dispatcher, a HTTP request handler, a HTTP server and a
-CGI request handler.
+Re-exports the request dispatcher, defines a HTTP request handler, a HTTP
+server and a CGI request handler.
 
 :authors: Josh Marshall, Thomas Calmant
 :copyright: Copyright 2026, Thomas Calmant
@@ -126,6 +126,10 @@ _logger = logging.getLogger(__name__)
 # overrides it with its max_request_size attribute
 MAX_REQUEST_SIZE = 10 * 1024 * 1024
 
+# Maximum number of requests in a batch or calls in a system.multicall (0 means
+# unlimited). Read at each request by SimpleJSONRPCDispatcher.
+MAX_BATCH_SIZE = 1000
+
 # ------------------------------------------------------------------------------
 
 
@@ -155,9 +159,6 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
     # the server. The call of the method is not included.
     request_timeout = 30
 
-    # Maximum number of bytes read from the socket at once
-    max_chunk_size = 10 * 1024 * 1024
-
     # Media types accepted in the Content-Type of a request, besides the one of
     # the configuration (None accepts any). A web page can only send the
     # others after a CORS preflight request, which this handler refuses.
@@ -186,6 +187,9 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
 
     # Set when the request deadline cut the connection
     _late = False
+
+    # Maximum number of bytes read from the socket at once
+    max_chunk_size = 10 * 1024 * 1024
 
     def setup(self):
         """

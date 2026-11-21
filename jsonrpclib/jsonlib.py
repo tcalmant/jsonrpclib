@@ -108,10 +108,16 @@ class CJsonHandler(JsonHandler):
     def get_methods(self):
         import cjson
 
+        def loads_cjson(data):
+            if isinstance(data, bytes):
+                # cjson reads a byte string as Latin-1
+                data = data.decode("utf-8")
+            return cjson.decode(data)
+
         def dumps_cjson(obj, encoding="utf-8"):
             return cjson.encode(obj)
 
-        return cjson.decode, dumps_cjson
+        return loads_cjson, dumps_cjson
 
 
 class SimpleJsonHandler(JsonHandler):

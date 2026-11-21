@@ -523,6 +523,43 @@ class ErrorDetailsTests(unittest.TestCase):
         self.assertIn('{\\"jsonrpc\\":\\"2.0\\",\\"id\\":1,', answer)
         self.assertNotIn("characters)", answer)
 
+    def test_quoted_size_comes_from_config(self):
+        """
+        Tests that the quoted part of an invalid request follows the server
+        configuration
+        """
+        self.make_client(jsonrpclib.config.Config(max_echoed_request_size=8))
+
+        answer = self.post_body('{"jsonrpc":"2.0","id":1,')
+
+        self.assertIn('{\\"jsonrp... (24 characters)', answer)
+
+    def test_quoted_size_from_deprecated_constant(self):
+        """
+        Tests that the module constant 1.2 offered still bounds the quoted
+        part while the Config keeps its default, and that the Config wins
+        """
+        import jsonrpclib.dispatcher as dispatcher
+        import jsonrpclib.SimpleJSONRPCServer as server
+
+        self.make_client()
+        request = '{"jsonrpc":"2.0","id":1,'
+        # Module, Config, expected quote
+        cases = (
+            (server, None, '{\\"jsonrp... (24 characters)'),
+            (dispatcher, None, '{\\"jsonrp... (24 characters)'),
+            (server, 4, '{\\"js... (24 characters)'),
+        )
+        for module, size, expected in cases:
+            self.server.json_config = jsonrpclib.config.Config(
+                max_echoed_request_size=size or 256
+            )
+            module.MAX_ECHOED_REQUEST_SIZE = 8
+            try:
+                self.assertIn(expected, self.post_body(request))
+            finally:
+                module.MAX_ECHOED_REQUEST_SIZE = 256
+
 
 # ------------------------------------------------------------------------------
 

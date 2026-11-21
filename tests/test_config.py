@@ -88,3 +88,40 @@ class ConfigTests(unittest.TestCase):
         self.assertIs(config1.classes["like_B"], B)
         self.assertNotIn("B", config1.classes)
         self.compare_config(config1, config1.copy())
+
+    def test_positional_arguments(self):
+        """
+        Tests that a positional call written for 1.2.1 keeps its meaning,
+        and that the copy keeps every argument
+        """
+        names = (
+            "version",
+            "content_type",
+            "user_agent",
+            "use_jsonclass",
+            "serialize_method",
+            "ignore_attribute",
+            "serialize_handlers",
+            "allow_dynamic_classes",
+            "send_exception_details",
+            "allow_nan",
+            "allow_private_attributes",
+            "check_response_id",
+            "use_annotations",
+            "max_echoed_request_size",
+        )
+        # Distinct values, so that a swap of two arguments shows
+        values = ["value_{0}".format(name) for name in names]
+        values[names.index("serialize_handlers")] = {int: str}
+
+        # The first 12 arguments are those of 1.2.1
+        for count in (12, len(names)):
+            config = Config(*values[:count])
+            for name, value in zip(names[:count], values):
+                self.assertEqual(getattr(config, name), value, name)
+
+            copy = config.copy()
+            for name in names[:count]:
+                self.assertEqual(
+                    getattr(copy, name), getattr(config, name), name
+                )

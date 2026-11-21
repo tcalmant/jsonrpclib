@@ -61,16 +61,16 @@ SUPPORTED_TYPES = (
 # Regex of invalid module characters
 INVALID_MODULE_CHARS = r"[^a-zA-Z0-9\_\.]"
 
+# Maximum absolute value of the (adjusted) exponent of a loaded Decimal: the
+# conversion of 1e1000000 to an integer takes seconds (None means unlimited).
+# Same as the default limit of digits of integers since Python 3.11
+MAX_DECIMAL_EXPONENT = 4300
+
 # Logger of this module
 _logger = logging.getLogger(__name__)
 
 # Maximum number of characters of a class name quoted in an error message
 MAX_QUOTED_NAME_SIZE = 128
-
-# Maximum absolute value of the (adjusted) exponent of a loaded Decimal: the
-# conversion of 1e1000000 to an integer takes seconds (None means unlimited).
-# Same as the default limit of digits of integers since Python 3.11
-MAX_DECIMAL_EXPONENT = 4300
 
 # Classes which are always accepted by load(), whatever the registry and the
 # allow_dynamic_classes flag contain: harmless standard value types which dump()

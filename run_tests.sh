@@ -52,7 +52,8 @@ run_lib_tests() {
         return 0
     fi
 
-    run_coverage run -m pytest tests/test_jsonlib.py
+    # The whole suite: the behaviour must not depend on the library
+    run_coverage run -m pytest "${EXTRA_ARGS[@]}"
     rc=$?
     run_pip_uninstall "$2"
     return $rc

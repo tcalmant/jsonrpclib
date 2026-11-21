@@ -146,6 +146,8 @@ class TestJsonLibLoading(unittest.TestCase):
         # Check if the expected best is right
         self._check_expected_best("json")
 
+        # Kept to restore them: reload() doesn't reset a C extension
+        originals = (json.loads, json.dumps)
         try:
             # Force methods to raise an exception
             json.loads = _fake_loads
@@ -166,8 +168,9 @@ class TestJsonLibLoading(unittest.TestCase):
                 NotImplementedError, dump_method, TEST_OUTPUT_MARKER, "encoding"
             )
         finally:
-            # Reload the module
+            json.loads, json.dumps = originals
             imp_reload(json)
+            imp_reload(jsonlib)
 
     def test_cjson(self):
         """
@@ -181,6 +184,8 @@ class TestJsonLibLoading(unittest.TestCase):
         # Check if the expected best is right
         self._check_expected_best("cjson")
 
+        # Kept to restore them: reload() doesn't reset a C extension
+        originals = (cjson.decode, cjson.encode)
         try:
             # Force methods to raise an exception
             cjson.decode = _fake_loads
@@ -201,8 +206,9 @@ class TestJsonLibLoading(unittest.TestCase):
                 NotImplementedError, dump_method, TEST_OUTPUT_MARKER, "encoding"
             )
         finally:
-            # Reload the module
+            cjson.decode, cjson.encode = originals
             imp_reload(cjson)
+            imp_reload(jsonlib)
 
     def test_ujson(self):
         """
@@ -216,6 +222,8 @@ class TestJsonLibLoading(unittest.TestCase):
         # Check if the expected best is right
         self._check_expected_best("ujson")
 
+        # Kept to restore them: reload() doesn't reset a C extension
+        originals = (ujson.loads, ujson.dumps)
         try:
             # Force methods to raise an exception
             ujson.loads = _fake_loads
@@ -242,8 +250,9 @@ class TestJsonLibLoading(unittest.TestCase):
                 NotImplementedError, dump_method, TEST_OUTPUT_MARKER, "encoding"
             )
         finally:
-            # Reload the module
+            ujson.loads, ujson.dumps = originals
             imp_reload(ujson)
+            imp_reload(jsonlib)
 
     def test_simplejson(self):
         """
@@ -257,6 +266,8 @@ class TestJsonLibLoading(unittest.TestCase):
         # Check if the expected best is right
         self._check_expected_best("simplejson")
 
+        # Kept to restore them: reload() doesn't reset a C extension
+        originals = (simplejson.loads, simplejson.dumps)
         try:
             # Force methods to raise an exception
             simplejson.loads = _fake_loads
@@ -277,8 +288,9 @@ class TestJsonLibLoading(unittest.TestCase):
                 NotImplementedError, dump_method, TEST_OUTPUT_MARKER, "encoding"
             )
         finally:
-            # Reload the module
+            simplejson.loads, simplejson.dumps = originals
             imp_reload(simplejson)
+            imp_reload(jsonlib)
 
     def test_orjson(self):
         """
@@ -292,6 +304,8 @@ class TestJsonLibLoading(unittest.TestCase):
         # Check if the expected best is right
         self._check_expected_best("orjson")
 
+        # Kept to restore them: reload() doesn't reset a C extension
+        originals = (orjson.loads, orjson.dumps)
         try:
             # Force methods to raise an exception
             orjson.loads = _fake_loads
@@ -321,8 +335,9 @@ class TestJsonLibLoading(unittest.TestCase):
                 NotImplementedError, dump_method, TEST_OUTPUT_MARKER, "encoding"
             )
         finally:
-            # Reload the module
+            orjson.loads, orjson.dumps = originals
             imp_reload(orjson)
+            imp_reload(jsonlib)
 
     def test_orjson_version(self):
         """

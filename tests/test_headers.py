@@ -535,6 +535,19 @@ class RequestFilterTests(unittest.TestCase):
                 headers = "Content-Type: application/json\r\nOrigin: {0}\r\n"
                 self.assertIn(status, self.post(port, headers.format(origin)))
 
+        # Same for the hosts
+        class _StringHostHandler(QuietHandler):
+            allowed_origins = "https://app.example.com"
+            allowed_hosts = "{0}:".format(HOST)
+
+        port = self.serve(_StringHostHandler)
+        for headers in (
+            "Content-Type: application/json\r\nOrigin: https://app\r\n",
+            "Content-Type: application/json\r\n",
+        ):
+            with sub_test(self, headers=headers):
+                self.assertIn(b"403", self.post(port, headers))
+
     def test_module_size_limit(self):
         """
         Tests that MAX_REQUEST_SIZE, the documented setting, is used when the

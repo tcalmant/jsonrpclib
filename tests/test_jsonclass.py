@@ -37,8 +37,6 @@ except ImportError:
 import jsonrpclib.config
 import jsonrpclib.jsonlib
 from jsonrpclib.jsonclass import TranslationError, dump, load
-
-# Tests utilities
 from tests.utilities import sub_test
 
 # ------------------------------------------------------------------------------

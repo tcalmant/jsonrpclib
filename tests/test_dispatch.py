@@ -19,6 +19,7 @@ import unittest
 # JSON-RPC library
 import jsonrpclib
 import jsonrpclib.config
+from jsonrpclib import Fault
 from jsonrpclib.SimpleJSONRPCServer import SimpleJSONRPCDispatcher
 from jsonrpclib.threadpool import ThreadPool
 
@@ -141,6 +142,31 @@ class DispatchMethodTests(unittest.TestCase):
                 make_request("whatever", rpcid=None), failing_dispatch
             ),
         )
+
+    def test_overridden_single_dispatch_returning_fault(self):
+        """
+        Tests that a subclass whose _marshaled_single_dispatch returns a Fault
+        still gets an error response, in a single call as in a batch (1.2)
+        """
+
+        class FaultDispatcher(SimpleJSONRPCDispatcher):
+            def _marshaled_single_dispatch(self, request, dispatch_method=None):
+                return Fault(-32001, "custom", rpcid=request.get("id"))
+
+        dispatcher = FaultDispatcher()
+        request = make_request("whatever")
+        for data in (request, "[{0}]".format(request)):
+            answer = json.loads(dispatcher._marshaled_dispatch(data))
+            if isinstance(answer, list):
+                answer = answer[0]
+
+            self.assertEqual(-32001, answer["error"]["code"])
+            self.assertEqual("custom", answer["error"]["message"])
+            self.assertEqual(1, answer["id"])
+
+        # The public entry point calls the overridden private method
+        answer = json.loads(dispatcher.marshaled_dispatch(request))
+        self.assertEqual(-32001, answer["error"]["code"])
 
     def test_public_entry_points(self):
         """
@@ -265,19 +291,43 @@ class RequestLimitsTests(unittest.TestCase):
 
     def test_batch_size_limit(self):
         """
-        Tests that a batch larger than MAX_BATCH_SIZE is refused as a whole,
-        unless the limit is 0
+        Tests that a batch, or a system.multicall, larger than the bound is
+        refused as a whole: the value of SimpleJSONRPCServer.MAX_BATCH_SIZE
+        (1000), read at each request, also by a dispatcher used alone (0
+        means unlimited)
         """
-        import jsonrpclib.dispatcher as dispatcher_module
+        import jsonrpclib.SimpleJSONRPCServer as server_module
+        from jsonrpclib import ServerProxy
 
         dispatcher = SimpleJSONRPCDispatcher()
-        dispatcher.register_function(lambda: "pong", "ping")
-        dispatcher.register_multicall_functions()
-        limit = dispatcher_module.MAX_BATCH_SIZE
-        for size, max_size, accepted in (
-            (10, limit, True),
-            (limit + 1, limit, False),
-            (limit + 1, 0, True),
+        server = server_module.SimpleJSONRPCServer(
+            ("127.0.0.1", 0), logRequests=False
+        )
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.daemon = True
+        thread.start()
+        self.addCleanup(server.shutdown)
+        proxy = ServerProxy(
+            "http://127.0.0.1:{0}".format(server.server_address[1])
+        )
+
+        def send(request):
+            return json.loads(dispatcher._marshaled_dispatch(request))
+
+        for target in (dispatcher, server):
+            target.register_function(lambda: "pong", "ping")
+            target.register_multicall_functions()
+
+        default = server_module.MAX_BATCH_SIZE
+        for target, size, setting, accepted in (
+            (send, 10, None, True),
+            (send, 1001, None, False),
+            (send, 3, 2, False),
+            (proxy._run_request, 1001, None, False),
+            (proxy._run_request, 1001, 0, True),
+            (proxy._run_request, 2, 2, True),
+            (proxy._run_request, 3, 2, False),
         ):
             batch = [
                 {"jsonrpc": "2.0", "id": i, "method": "ping"}
@@ -292,15 +342,18 @@ class RequestLimitsTests(unittest.TestCase):
             }
             for request in (batch, multicall):
                 with sub_test(
-                    self, size=size, limit=max_size, batch=request is batch
+                    self,
+                    server=target is not send,
+                    size=size,
+                    setting=setting,
+                    batch=request is batch,
                 ):
-                    dispatcher_module.MAX_BATCH_SIZE = max_size
+                    if setting is not None:
+                        server_module.MAX_BATCH_SIZE = setting
                     try:
-                        response = json.loads(
-                            dispatcher._marshaled_dispatch(json.dumps(request))
-                        )
+                        response = target(json.dumps(request))
                     finally:
-                        dispatcher_module.MAX_BATCH_SIZE = limit
+                        server_module.MAX_BATCH_SIZE = default
                     if accepted:
                         if request is multicall:
                             response = response["result"]
@@ -488,9 +541,6 @@ class RequestLimitsTests(unittest.TestCase):
             jsonrpclib.jdumps = jdumps
         self.assertEqual(-32603, response["error"]["code"])
         self.assertIsNone(response["id"])
-
-
-# ------------------------------------------------------------------------------
 
 
 class NotificationPoolTests(unittest.TestCase):
