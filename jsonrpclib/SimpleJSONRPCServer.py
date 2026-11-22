@@ -415,7 +415,9 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
                     -32700, "Request is not UTF-8 text.", config=config
                 ).response()
             else:
-                # Execute the method
+                # The private name: the server may be any
+                # SimpleXMLRPCDispatcher (MultiPathXMLRPCServer giving the
+                # request to a JSON-RPC dispatcher per path)
                 response = self.server._marshaled_dispatch(
                     data, getattr(self, "_dispatch", None), self.path
                 )
@@ -641,7 +643,7 @@ if sys.version_info < (3, 15):
             except AttributeError:
                 writer = sys.stdout
 
-            response = self._marshaled_dispatch(request_text)
+            response = self.marshaled_dispatch(request_text)
             response = response.encode(self.encoding)
             print("Content-Type:", self.json_config.content_type)
             print("Content-Length:", len(response))

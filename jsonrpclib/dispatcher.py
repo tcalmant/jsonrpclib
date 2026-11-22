@@ -587,6 +587,57 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
             # Return an empty string (jsonrpclib internal behaviour)
             return ""
 
+    # Public entry points, for the transports outside this package (servlets
+    # of other HTTP frameworks...). Each one calls its private counterpart,
+    # which subclasses keep overriding.
+
+    def load_request(self, data):
+        """
+        Parses a request, without dispatching it
+
+        :param data: A JSON request string
+        :return: A (request, fault) tuple: fault is None if the data could be
+                 parsed, else the Fault to send back (request is then None)
+        """
+        return self._parse_request(data)
+
+    def unmarshaled_dispatch(self, request, dispatch_method=None):
+        """
+        Calls the method(s) of a parsed request
+
+        :param request: A request dictionary (or a list of), as given by
+                        load_request(); it may have been copied or rebuilt
+        :param dispatch_method: Custom dispatch method (for method resolution)
+        :return: A JSON-RPC response dictionary (or a list of), or None when
+                 nothing must be answered (notification, batch of
+                 notifications)
+        """
+        try:
+            return self._unmarshaled_dispatch(request, dispatch_method)
+        except NoMulticallResult:
+            return None
+
+    def dump_response(self, response):
+        """
+        Converts a response to the string to send back
+
+        :param response: A JSON-RPC response dictionary (or a list of), or None
+        :return: A JSON-RPC response string, empty for None
+        """
+        return self._marshal_response(response)
+
+    def marshaled_dispatch(self, data, dispatch_method=None, path=None):
+        """
+        Parses a request, calls its method(s) and encodes the response
+
+        :param data: A JSON request string
+        :param dispatch_method: Custom dispatch method (for method resolution)
+        :param path: Path of the request, for the subclasses dispatching on
+                     it (as MultiPathXMLRPCServer does)
+        :return: A JSON-RPC response string, empty if nothing must be answered
+        """
+        return self._marshaled_dispatch(data, dispatch_method, path)
+
     def _request_config(self, request):
         """
         Prepares the configuration to use to answer a request

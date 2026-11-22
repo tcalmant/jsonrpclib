@@ -1,11 +1,12 @@
 #!/usr/bin/python
 # -- Content-Encoding: UTF-8 --
 """
-Tests the dispatch hooks of SimpleJSONRPCDispatcher.
+Tests the dispatch hooks and entry points of SimpleJSONRPCDispatcher.
 
-Both are public behaviours no other test covers: the custom dispatch method,
+These are public behaviours no other test covers: the custom dispatch method,
 which replaces the resolution of the method names entirely (this is what Pelix
-remote services rely on), and the notification thread pool.
+remote services rely on), the public dispatch steps, and the notification
+thread pool.
 
 :license: Apache License 2.0
 """
@@ -140,6 +141,118 @@ class DispatchMethodTests(unittest.TestCase):
                 make_request("whatever", rpcid=None), failing_dispatch
             ),
         )
+
+    def test_public_entry_points(self):
+        """
+        Tests that the public steps give, chained, what the private dispatch
+        gives, and that nothing to answer gives None and an empty string
+        """
+        self.dispatcher.register_function(registered)
+        call = make_request("registered")
+        notification = make_request("registered", rpcid=None)
+        for data, answered in (
+            (call, True),
+            ("[{0}, {1}]".format(call, notification), True),
+            (notification, False),
+            ("[{0}]".format(notification), False),
+            ("{invalid", True),
+            ("[]", True),
+        ):
+            # No subTest(): this module also runs on Python 2.7
+            expected = self.dispatcher._marshaled_dispatch(data)
+            self.assertEqual(
+                self.dispatcher.marshaled_dispatch(data), expected, data
+            )
+
+            request, fault = self.dispatcher.load_request(data)
+            if fault is not None:
+                self.assertIsNone(request, data)
+                response = fault.dump()
+            else:
+                response = self.dispatcher.unmarshaled_dispatch(request)
+            self.assertEqual(response is not None, answered, data)
+            self.assertEqual(
+                json.loads(self.dispatcher.dump_response(response) or "0"),
+                json.loads(expected or "0"),
+                data,
+            )
+
+        # The dispatch method is given to the public dispatch too
+        request, _ = self.dispatcher.load_request(make_request("other", [1]))
+        response = self.dispatcher.unmarshaled_dispatch(request, self.dispatch)
+        self.assertEqual(response["result"], "dispatched")
+        self.assertEqual(self.calls, [("other", [1])])
+
+        # Each public method calls its private counterpart, which a subclass
+        # overrides
+        calls = []
+
+        class Recording(SimpleJSONRPCDispatcher):
+            def _parse_request(self, data):
+                calls.append("_parse_request")
+                return SimpleJSONRPCDispatcher._parse_request(self, data)
+
+            def _unmarshaled_dispatch(self, request, dispatch_method=None):
+                calls.append("_unmarshaled_dispatch")
+                return SimpleJSONRPCDispatcher._unmarshaled_dispatch(
+                    self, request, dispatch_method
+                )
+
+            def _marshal_response(self, response):
+                calls.append("_marshal_response")
+                return SimpleJSONRPCDispatcher._marshal_response(self, response)
+
+            def _marshaled_dispatch(
+                self, data, dispatch_method=None, path=None
+            ):
+                calls.append(("_marshaled_dispatch", path))
+                return SimpleJSONRPCDispatcher._marshaled_dispatch(
+                    self, data, dispatch_method, path
+                )
+
+        dispatcher = Recording()
+        dispatcher.register_function(registered)
+        request, _ = dispatcher.load_request(call)
+        dispatcher.dump_response(dispatcher.unmarshaled_dispatch(request))
+        self.assertEqual(
+            calls,
+            ["_parse_request", "_unmarshaled_dispatch", "_marshal_response"],
+        )
+        del calls[:]
+        dispatcher.marshaled_dispatch(call, path="/x")
+        self.assertEqual(calls[0], ("_marshaled_dispatch", "/x"))
+
+    def test_handler_with_other_dispatcher(self):
+        """
+        Tests that the request handler works with a server object which only
+        has the private dispatch of the standard library, as
+        MultiPathXMLRPCServer giving each path to a JSON-RPC dispatcher
+        """
+        from jsonrpclib import ServerProxy
+        from jsonrpclib.SimpleJSONRPCServer import (
+            SimpleJSONRPCRequestHandler,
+            xmlrpcserver,
+        )
+
+        class Handler(SimpleJSONRPCRequestHandler):
+            rpc_paths = ("/a",)
+
+        server = xmlrpcserver.MultiPathXMLRPCServer(
+            ("127.0.0.1", 0), requestHandler=Handler, logRequests=False
+        )
+        self.addCleanup(server.server_close)
+        dispatcher = SimpleJSONRPCDispatcher()
+        dispatcher.register_function(pow)
+        server.add_dispatcher("/a", dispatcher)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.daemon = True
+        thread.start()
+        self.addCleanup(server.shutdown)
+
+        proxy = ServerProxy(
+            "http://127.0.0.1:{0}/a".format(server.server_address[1])
+        )
+        self.assertEqual(proxy.pow(2, 3), 8)
 
 
 # ------------------------------------------------------------------------------
