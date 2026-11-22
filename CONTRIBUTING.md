@@ -30,9 +30,7 @@ be imported by a Python 2.7 interpreter.
 Concretely, on the 1.x line **do not**:
 
 - use f-strings: use `"{0}".format(...)`;
-- add function/variable annotations in `jsonrpclib/`: use `# type:` comments
-  (the one exception is `tests/test_pydantic.py`, which is annotation-based and
-  is skipped on 2.7);
+- add function/variable annotations in `jsonrpclib/`: use `# type:` comments;
 - use `super().__init__()`: call the base explicitly,
   `BaseClass.__init__(self, ...)`;
 - drop `class Foo(object)` base classes (they matter for 2.7 old-style classes);
@@ -40,6 +38,18 @@ Concretely, on the 1.x line **do not**:
   `jsonrpclib/utils.py` type aliases;
 - assume any of `enum`, `decimal`, `gzip`, `fcntl`, `socket.AF_UNIX` or
   `pydantic` is present: they are all optional and guarded.
+
+The Python 3 only files are the exception: `jsonrpclib/aio.py` (3.7+, never
+imported by the rest of the package), `tests/test_aio.py`,
+`tests/test_typed.py` and `tests/test_pydantic.py`, all ignored on 2.7.
+`aio.py` and `test_aio.py` use the modern syntax (annotations, f-strings,
+`super()`, no `object` base), but Python 3.6 must still parse them: `aio.py`
+raises its `ImportError` there, which `test_aio.py` turns into a skip. So they
+use no `from __future__ import annotations`, no walrus operator, no
+positional-only parameters, no quotes of the same kind nested in an f-string
+(3.12+), and no `dict[str, int]` or `X | Y` in annotations, which Python 3.7
+evaluates at import. `jsonrpclib/typed.py` is not one of them: the package
+always imports it, so it stays 2.7-safe.
 
 If a change genuinely cannot be made 2.7-compatible, it belongs on the future
 2.x line, not here. Say so in the pull request.
@@ -62,7 +72,7 @@ If a change genuinely cannot be made 2.7-compatible, it belongs on the future
 ## Running the tests
 
 The full suite exercises the library against each JSON backend in turn
-(`orjson`, `ujson`, `cjson`, `simplejson`, stdlib `json`), installing and
+(`ujson`, `cjson`, `simplejson`, stdlib `json`), installing and
 uninstalling each. This is what CI runs:
 
 ```bash
@@ -71,7 +81,7 @@ uninstalling each. This is what CI runs:
 uv run ./run_tests.sh
 ```
 
-`uv sync`/`uv run` only ever build a venv for a Python 3 interpreter — `coverage`
+`uv sync`/`uv run` only ever build a venv for a Python 3 interpreter: `coverage`
 and `pytest` (the `dev` dependency group) are marked `python_version >= '3.6'`
 so `uv` doesn't try to resolve them for the 2.7 branch of `requires-python`,
 which would fail since neither tool has supported 2.7 since before this
@@ -87,12 +97,12 @@ python -m unittest discover tests
 
 The `tests/test_jsonlib.py` cases only assert something when
 `JSONRPCLIB_TEST_EXPECTED_LIB` names the backend that should win the selection;
-`run_tests.sh` sets it for you. On Python 2.7, `tests/test_pydantic.py` raises a
-`SyntaxError` on import and must be ignored (`--ignore tests/test_pydantic.py`).
+`run_tests.sh` sets it for you. On Python 2.7, `tests/test_pydantic.py`,
+`tests/test_typed.py` and `tests/test_aio.py` raise a `SyntaxError` on import
+and must be ignored (`--ignore` each of them, as `run_tests.sh` does).
 
-To run `./run_tests.sh` on every supported Python version — including 2.7 and
-3.6, which are outside the GitHub Actions matrix — use the container runner
-(needs `podman` or `docker`):
+To run `./run_tests.sh` on every supported Python version, 2.7 and 3.6
+included, use the container runner (needs `podman` or `docker`), as CI does:
 
 ```bash
 ./run_tests_containers.sh              # all supported versions
@@ -103,7 +113,7 @@ It streams a clean copy of the tree into an official `python:<version>` image
 and reports a pass/fail summary, without touching your working copy.
 
 Set `COVERAGE_OUTPUT_DIR` to keep the coverage data of each version, then
-combine them into a single report — this is what the CI does, so that the
+combine them into a single report (this is what the CI does), so that the
 reported coverage describes the whole supported range rather than one version
 (the Python 2.7 branches of `utils.py`, for instance, are only executed there):
 
@@ -116,8 +126,9 @@ coverage report
 Before opening a pull request:
 
 ```bash
-black --check . && ruff check .
-python .github/scripts/check_version.py
+uv run --locked --only-group lint black --check .
+uv run --locked --only-group lint ruff check .
+uv run --locked --only-group lint python .github/scripts/check_version.py
 ./run_tests.sh
 ```
 
@@ -135,26 +146,27 @@ reproducible.
 
 1. **Bump the version.** It is declared in `pyproject.toml` and, in every module
    of `jsonrpclib`, both as `__version_info__` and as the `:version:` docstring
-   field. Also update `docs/conf.py`. All of them must agree:
+   field (`docs/conf.py` reads it from the package). All of them must agree:
 
    ```bash
    python .github/scripts/check_version.py
    ```
 
-2. **Set the release date** in `docs/changelog.md`, replacing `Unreleased` for
-   the section being released. That section is the source of the release notes,
-   so it must describe the release completely.
+2. **Set the release date** in `docs/changelog.md`, replacing `Unreleased` in
+   the `:Release Date:` field of the section being released. That section is the
+   source of the release notes, so it must describe the release completely.
 
 3. **Check the branch locally**, as CI does:
 
    ```bash
-   black --check . && ruff check .
-   python .github/scripts/check_version.py
+   uv run --locked --only-group lint black --check .
+   uv run --locked --only-group lint ruff check .
+   uv run --locked --only-group lint python .github/scripts/check_version.py
    ./run_tests.sh
    ```
 
-4. Additionally, before a release, run the suite on **every supported Python
-   version**, including the **2.7 and 3.6** that CI does not cover:
+4. Additionally, run the suite on **every supported Python version**, as CI
+   does:
 
    ```bash
    ./run_tests_containers.sh
@@ -167,4 +179,5 @@ reproducible.
    git push origin vX.Y.Z
    ```
 
-   The publication (build, upload to PyPI, GitHub release) then runs from CI: see `.github/workflows/`.
+   The publication (build, upload to PyPI, GitHub release) then runs from CI:
+   see `.github/workflows/`.

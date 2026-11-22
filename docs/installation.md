@@ -8,16 +8,12 @@ GitHub CI, using the matching `python:<version>` container.
 
 No third-party package is required: the built-in `json` module is used by
 default.
-The library can also use `orjson`, `ujson`, `simplejson` and `cjson` if they
-are installed, and looks for the parsers in that order (`orjson`, `ujson`,
-`simplejson`, `cjson`, then the built-in `json`).
+The library can also use `ujson`, `simplejson` and `cjson` if they are
+installed, and looks for the parsers in that order (`ujson`, `simplejson`,
+`cjson`, then the built-in `json`).
 Each candidate is validated with a round-trip before being used, so a parser
 which is installed but broken is skipped.
-`orjson` versions before 3.6.6 (the last one for Python 3.6 is 3.6.1) are
-skipped too, with a warning in the logs: they abort the interpreter on some
-invalid input, which a peer could send.
-Keep in mind that `orjson` is supposed to be the quickest, so for full-on
-optimization you may want to pick it up.
+`orjson` is no longer used, even when installed.
 
 ## Installation
 
@@ -55,7 +51,7 @@ On Python 2.7, where `pip` might be too old to handle the project metadata, use
 Tests are an almost-verbatim drop from the JSON-RPC specification 2.0 page.
 
 You can also run the test script, `./run_tests.sh` that will also try
-to install then remove the optional JSON parsing libraries (`orJson`, `uJson`, ...).
+to install then remove the optional JSON parsing libraries (`uJson`, `simplejson`, ...).
 This is the script executed by GitHub CI and in Docker containers before releases.
 
 The script can also be executed with `uv` to use a virtual environment to run tests:

@@ -1,5 +1,87 @@
 # Release Notes
 
+## 1.3
+
+:Release Date: Unreleased
+
+This release includes the fixes and changes of
+[1.2.1](https://jsonrpclib-pelix.readthedocs.io/en/latest/changelog.html#release-1-2-1).
+The entries below only describe what is specific to 1.3.
+
+### Security
+
+- **Requests from web pages.** The asyncio server applies the same checks of
+  the `Content-Type`, `Origin` and `Host` headers as the synchronous one.
+- **Size limits.** The asyncio server refuses a batch of more than
+  `jsonrpclib.aio.MAX_BATCH_SIZE` requests (1000, `0` for unlimited): the
+  setting of `SimpleJSONRPCServer` does not apply to it.
+- **Private attributes.** The fields of a dataclass whose name starts with an
+  underscore are neither sent nor set, by name or by position, unless
+  `Config(allow_private_attributes=True)`.
+
+### Changes
+
+- `orjson` is no longer used, even when installed: it differs from the other
+  libraries (integers beyond 64 bits read as floats, NaN written as `null`,
+  versions before 3.6.6 abort on some invalid input). `jsonlib.OrJsonHandler`
+  is removed.
+- The protocol layer is separated from the I/O: `jsonrpclib.protocol` (message
+  model, encoding) and `jsonrpclib.dispatcher` (validation, method resolution
+  and call). `jsonrpclib.jsonrpc` and `jsonrpclib.SimpleJSONRPCServer`
+  re-export every moved name, and the dispatcher still logs under
+  `jsonrpclib.SimpleJSONRPCServer`. Replacing `jsonrpc.jdumps` or
+  `jsonrpc.jloads` no longer changes `dumps()` and `loads()`: they live in
+  `jsonrpclib.protocol`. A `Fault` dumped with class translation is now named
+  `jsonrpclib.protocol.Fault`.
+- The `jsonclass` and `jsonlib` attributes of `jsonrpclib.jsonrpc` are
+  removed: import those modules directly.
+- `Config.max_echoed_request_size` (256 characters) sets the part of an
+  invalid request quoted in an error;
+  `SimpleJSONRPCServer.MAX_ECHOED_REQUEST_SIZE` is deprecated, but a changed
+  value still applies.
+
+### Added
+
+- New `jsonrpclib.aio` module (Python 3.7+, not imported by `jsonrpclib`): an
+  asyncio client (`AsyncServerProxy`, `AsyncMultiCall`) and HTTP server
+  (`AsyncJSONRPCServer`, coroutine functions accepted), with the same checks
+  as the synchronous ones, response IDs included, but its own limits: the
+  client defaults to a 10 MiB response and a 30 s timeout, and the server
+  refuses compressed bodies, has no deadline for a whole request and no
+  `system.multicall` (`register_multicall_functions()` raises
+  `NotImplementedError`). See {doc}`asyncio`.
+- `Config.use_annotations` (default `False`, Python 3.8+): the server converts
+  and checks the parameters of each call against the annotations of the
+  function (dataclasses, `Enum`, `Decimal`, Pydantic models, generic
+  containers, `Optional`, `Union`, `Literal`, strict primitives). The server
+  chooses the class, not the peer; a mismatch is answered with `-32602`.
+  With `use_jsonclass` too, the class translation is applied per call, once
+  the method is known. `Config.converters` registers a conversion per class,
+  and `jsonrpclib.typed.convert()` applies it on the client side. Parameters
+  which don't bind to the signature are refused (a decorator declares its own
+  in `__signature__`). A call converts at most ten times as many values and
+  keys as its parameters hold, plus 100. A `Decimal` has at most
+  `typed.MAX_DECIMAL_DIGITS` digits and an exponent within
+  `typed.MAX_DECIMAL_EXPONENT` (4300 each, no `None`). See
+  {doc}`class_translation`.
+- Dataclasses are serialized as the dictionary of their fields, in the
+  `__jsonclass__` entry with class translation, as a plain dictionary
+  otherwise.
+- Public entry points for other transports: `load_request()`,
+  `unmarshaled_dispatch()`, `dump_response()` and `marshaled_dispatch()` on
+  `SimpleJSONRPCDispatcher`, and their `async_` counterparts on the asyncio
+  dispatcher.
+
+### Fixed
+
+- `jsonclass.load()` leaves the received dictionary unchanged when a
+  translation fails, and returns the objects already built as they are.
+- With `cjson`, non-ASCII strings are decoded as UTF-8, not Latin-1.
+- A failing custom `dispatch_method` answers with the ID of the request, and
+  notifications are never answered.
+
+(release-1.2.1)=
+
 ## 1.2.1
 
 :Release Date: 2026-12-02
@@ -372,7 +454,7 @@ if any, which restores the previous one.
   Thanks to [@citrus-it](https://github.com/citrus-it) and
   [@markmcclain](https://github.com/markmcclain) for this fix.
   (see [#44](https://github.com/tcalmant/jsonrpclib/pull/44) and
-  [#45](https://github.com/tcalmant/jsonrpclib/pull/45) for more details)
+  [#45](https://github.com/tcalmant/jsonrpclib/issues/45) for more details)
 - Unix socket clients now send `localhost` as `Host:` HTTP field instead of
   the path to the socket (see [#47](https://github.com/tcalmant/jsonrpclib/pull/47)).
   Thanks [@markmcclain](https://github.com/markmcclain) for this fix.
@@ -401,7 +483,7 @@ if any, which restores the previous one.
 :Release Date: 2018-10-26
 
 - Fixed a memory leak in the Thread Pool, causing the `PooledJSONRPCServer`
-to crash after some uptime (see [#35](https://github.com/tcalmant/jsonrpclib/pull/35)).
+to crash after some uptime (see [#35](https://github.com/tcalmant/jsonrpclib/issues/35)).
 Thanks [@animalmutch](https://github.com/animalmutch) for reporting it.
 
 
@@ -409,9 +491,9 @@ Thanks [@animalmutch](https://github.com/animalmutch) for reporting it.
 
 :Release Date: 2017-06-27
 
-- Hide *dunder* methods from remote calls (thanks to [@MarcSchmitzer](https://github.com/MarcSchmitzer)).
+- Hide *dunder* methods from remote calls (thanks to @MarcSchmitzer).
 This avoids weird behaviours with special/meta methods (`__len__`, `__add__`, ...).
-See [#32](https://github.com/tcalmant/jsonrpclib/pull/32) for reference.
+See [#32](https://github.com/tcalmant/jsonrpclib/issues/32) for reference.
 
 
 ## 0.3.0
@@ -419,7 +501,7 @@ See [#32](https://github.com/tcalmant/jsonrpclib/pull/32) for reference.
 :Release Date: 2017-04-27
 
 - Handle the potentially incomplete `xmlrpc.server` package when the `future`
-package is used (thanks to [@MarcSchmitzer](https://github.com/MarcSchmitzer)).
+package is used (thanks to @MarcSchmitzer).
 
 
 ## 0.2.9
@@ -444,7 +526,7 @@ package is used (thanks to [@MarcSchmitzer](https://github.com/MarcSchmitzer)).
 
 :Release Date: 2016-06-12
 
-- Application of the `TransportMixin` fix developed by [@MarcSchmitzer](https://github.com/MarcSchmitzer) ([#26](https://github.com/tcalmant/jsonrpclib/pull/26)).
+- Application of the `TransportMixin` fix developed by @MarcSchmitzer ([#26](https://github.com/tcalmant/jsonrpclib/pull/26)).
 
 
 ## 0.2.6
@@ -473,8 +555,8 @@ and serialization handlers instead of sharing those dictionaries.
 - Added a thread pool to handle requests.
 - Corrects the handling of reused request sockets on the server side.
 - Corrects the `additional_header` feature: now supports different headers
-for different proxies (thanks to [@MarcSchmitzer](https://github.com/MarcSchmitzer)).
-- Adds a `data` field to error responses (thanks to [@MarcSchmitzer](https://github.com/MarcSchmitzer) and [@mbra](https://github.com/mbra)).
+for different proxies (thanks to @MarcSchmitzer).
+- Adds a `data` field to error responses (thanks to @MarcSchmitzer and [@mbra](https://github.com/mbra)).
 
 
 ## 0.2.3
@@ -531,7 +613,7 @@ for different proxies (thanks to [@MarcSchmitzer](https://github.com/MarcSchmitz
 - Enhanced support of custom objects (with `__slots__` and handlers), from
 [@dawryn](https://github.com/dawryn).
 See Pull requests [#5](https://github.com/tcalmant/jsonrpclib/pull/5),
-[#6](https://github.com/tcalmant/jsonrpclib/pull/6),
+[#6](https://github.com/tcalmant/jsonrpclib/issues/6),
 [#7](https://github.com/tcalmant/jsonrpclib/pull/7).
 - Added tests.
 - First upload as a Wheel file.

@@ -108,6 +108,8 @@ library stops decompressing).
 A batch, or a `system.multicall`, of more than
 `jsonrpclib.SimpleJSONRPCServer.MAX_BATCH_SIZE` calls (a module constant: 1000
 by default, `0` means unlimited) is refused as a whole with the error -32600.
+`SimpleJSONRPCDispatcher` reads it at each request, even when used on its own,
+once `jsonrpclib.SimpleJSONRPCServer` is imported.
 A `system.multicall` can't be an entry of a batch nor a call of another
 `system.multicall` (error -32600 for that entry or call): as each level is
 bounded separately, a request could run their product.
@@ -171,12 +173,11 @@ server doesn't answer the CORS preflight requests a page sends before a JSON
 web server in front of it must apply them.
 
 An invalid request is quoted back in its error up to
-`jsonrpclib.SimpleJSONRPCServer.MAX_ECHOED_REQUEST_SIZE` characters (256 by
-default), but not in the logs, as it may hold secrets. The error of a request
-which can't be parsed or translated only gives the type of the exception,
-besides the messages of the class translation: the message of a JSON library
-or of a constructor goes to the logs, unless
-`Config(send_exception_details=True)`.
+`Config.max_echoed_request_size` characters (256 by default), but not in the
+logs, as it may hold secrets. The error of a request which can't be parsed or
+translated only gives the type of the exception, besides the messages of the
+class translation: the message of a JSON library or of a constructor goes to
+the logs, unless `Config(send_exception_details=True)`.
 
 ## A note on logging
 
@@ -309,3 +310,53 @@ been tested on Windows Subsystem for Linux (WSL) on Windows 10 1809.
 
 This feature is not available on "pure" Windows, as it doesn't provide
 the `AF_UNIX` address family.
+
+## Dispatching from another framework
+
+```{versionadded} 1.3
+```
+
+The dispatcher does no I/O: a servlet of another HTTP framework, or any other
+transport, can give it the requests it received. `SimpleJSONRPCDispatcher`
+provides the steps of the handling of a request, and their sequence:
+
+| Method | Gives |
+|---|---|
+| `load_request(data)` | a `(request, fault)` tuple: the parsed request, or the `Fault` (`-32700`) to send back |
+| `unmarshaled_dispatch(request, dispatch_method=None)` | the response dictionary (or list of, for a batch), or `None` when nothing must be answered (notification, batch of notifications) |
+| `dump_response(response)` | the response string, empty for `None` |
+| `marshaled_dispatch(data, dispatch_method=None, path=None)` | the three steps in a row: the response string |
+
+`data` is the text of the request: reading the body, limiting its size,
+checking its headers and decoding it is the job of the framework, which also
+chooses the HTTP status (`SimpleJSONRPCRequestHandler` answers `200`, with
+an empty body for a notification). `dispatch_method` is a callable
+`(method, params)` called instead of the registered functions and instance
+(the hook of Pelix/iPOPO Remote Services). The request may be copied or
+rebuilt between the steps, to convert another format for example:
+
+```python
+from jsonrpclib.SimpleJSONRPCServer import SimpleJSONRPCDispatcher
+
+dispatcher = SimpleJSONRPCDispatcher()
+dispatcher.register_function(pow)
+
+
+def handle(body):
+    request, fault = dispatcher.load_request(body.decode("utf-8"))
+    if fault is not None:
+        return dispatcher.dump_response(fault.dump())
+
+    # ... convert the request from another format here
+    response = dispatcher.unmarshaled_dispatch(request)
+    # ... and the response to it
+    return dispatcher.dump_response(response)
+```
+
+These methods are entry points: each one calls the private method of the same
+name (`_parse_request()` for `load_request()`, `_marshal_response()` for
+`dump_response()`), which subclasses keep overriding. Overriding a public
+method doesn't change the others. `jsonrpclib.aio.AsyncJSONRPCDispatcher`
+adds `async_unmarshaled_dispatch()` and `async_marshaled_dispatch()`, whose
+dispatch method may return an awaitable: use them with this dispatcher, as
+the synchronous ones don't await the coroutine functions it accepts.

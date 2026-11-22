@@ -71,13 +71,12 @@ GitHub CI, using the matching `python:<version>` container.
 
 No third-party package is required: the *built-in* `json` module is used by
 default.
-The library can also use `orjson`, `ujson`, `simplejson` and `cjson` if they
-are installed, and looks for the parsers in that order (`orjson`, `ujson`,
-`simplejson`, `cjson`, then the *built-in* `json`).
+The library can also use `ujson`, `simplejson` and `cjson` if they are
+installed, and looks for the parsers in that order (`ujson`, `simplejson`,
+`cjson`, then the *built-in* `json`).
 Each candidate is validated with a round-trip before being used, so a parser
 which is installed but broken is skipped.
-Keep in mind that `orjson` is supposed to be the quickest, I believe, so if you
-are going for full-on optimization you may want to pick it up.
+`orjson` is no longer used, even when installed.
 
 ## Installation
 
@@ -483,6 +482,12 @@ Give each thread its own `ServerProxy` — the objects are cheap. Sharing one
 between threads that use `_additional_headers`, or that send different
 credentials, sends the headers of one thread with the requests of another.
 
+## asyncio client and server
+
+The `jsonrpclib.aio` module (Python 3.7+) provides an asynchronous client,
+`AsyncServerProxy`, and server, `AsyncJSONRPCServer`, which talk to the
+synchronous ones. See [docs/asyncio.md](docs/asyncio.md).
+
 ## Class Translation
 
 The library supports an *"automatic"* class translation process, turned on by default.
@@ -607,12 +612,21 @@ config = jsonrpclib.config.Config(allow_dynamic_classes=True)
 Do not enable it across a trust boundary: it is the equivalent of
 `pickle.loads()` on peer-controlled data.
 
+### Dataclasses and annotations
+
+Since 1.3, dataclass instances are serialized as the dictionary of their
+fields (see [Dataclasses](docs/class_translation.md#dataclasses)), and the
+server can convert the parameters of a call to the types annotated on the
+registered function, dataclasses included, with
+`Config(use_annotations=True)` (Python 3.8+, see
+[Conversion driven by the annotations](docs/class_translation.md#conversion-driven-by-the-annotations)).
+
 ## Tests
 
 Tests are an almost-verbatim drop from the JSON-RPC specification 2.0 page.
 
 You can also run the test script, `./run_tests.sh` that will also try
-to install then remove the optional JSON parsing libraries (`orJson`, `uJson`, ...).
+to install then remove the optional JSON parsing libraries (`uJson`, `simplejson`, ...).
 This is the script executed by GitHub CI and in Docker containers before releases.
 
 The script can also be executed with `uv` to use a virtual environment to run tests:
@@ -628,8 +642,10 @@ pytest tests
 
 ### A note on Python 2.7
 
-Running tests as is on Python 2.7 will fail as the `tests/test_pydantic.py` uses
-type annotations and therefore raises a `SyntaxError`. This error can be ignored.
+Running tests as is on Python 2.7 will fail as `tests/test_pydantic.py`,
+`tests/test_typed.py` (type annotations) and `tests/test_aio.py`
+(`async`/`await`) are Python 3 only and therefore raise a `SyntaxError`.
+Ignore these modules, as `run_tests.sh` does.
 
 ## Why JSON-RPC?
 

@@ -9,7 +9,7 @@
 # -- Path setup --------------------------------------------------------------
 
 # The package lives one directory up from docs/; add it to sys.path so that the
-# version can be read from it (and for autodoc).
+# version can be read from it.
 import os
 import sys
 
@@ -38,9 +38,7 @@ release = __version__
 # Add any Sphinx extension module names here, as strings. They can be
 # extensions coming with Sphinx (named 'sphinx.ext.*') or your custom
 # ones.
-extensions = [
-    "sphinx.ext.autodoc",
-]
+extensions = ["myst_parser"]
 
 # Add any paths that contain templates here, relative to this directory.
 templates_path = ["_templates"]
@@ -194,8 +192,6 @@ epub_exclude_files = ["search.html"]
 
 
 # -- Extension configuration -------------------------------------------------
-
-extensions = ["myst_parser"]
 
 myst_enable_extensions = [
     "amsmath",

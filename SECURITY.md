@@ -92,7 +92,7 @@ unless you ask to remain anonymous. There is no bug bounty programme.
 
 ### Out of scope
 
-- **Third-party dependencies** (`orjson`, `ujson`, `simplejson`, `cjson`).
+- **Third-party dependencies** (`ujson`, `simplejson`, `cjson`).
   Report those to their own maintainers. If jsonrpclib's *use* of one of them is
   what creates the vulnerability, that is in scope — please do report it
 - **Application code built with the library**, unless a library API makes the
