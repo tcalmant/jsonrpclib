@@ -38,5 +38,3 @@ build/*
 dist/*
 *.egg-info/
 
-# uv lock file
-uv.lock

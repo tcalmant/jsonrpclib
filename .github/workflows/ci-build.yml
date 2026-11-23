@@ -14,32 +14,34 @@ on:
   pull_request:
     branches: ["main"]
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     timeout-minutes: 10
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v7
-      - name: Set up Python
-        uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        # The linters come from uv.lock, with their hashes
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           python-version: "3.14"
-      - name: Install the linters
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install ruff black
       - name: Lint with ruff
         # A Python 2.7-safe rule set (the pyupgrade rewrites are excluded);
         # configured in pyproject.toml
-        run: ruff check .
+        run: uv run --locked --only-group lint ruff check .
       - name: Check the formatting with black
-        run: black --check .
+        run: uv run --locked --only-group lint black --check .
       - name: Check the declared version
         # The version is repeated in pyproject.toml and in every module, both as a
         # __version_info__ tuple and as a ':version:' docstring field: catch a
         # half-applied bump here rather than when publishing.
-        run: python .github/scripts/check_version.py
+        run: uv run --locked --only-group lint python .github/scripts/check_version.py
 
   test:
     needs: lint
@@ -67,7 +69,9 @@ jobs:
           ]
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Run the suite in a Python ${{ matrix.python-version }} container
         # ./run_tests_containers.sh streams a clean copy of the tree into the
         # container and runs ./run_tests.sh, which also cycles the optional JSON
@@ -80,7 +84,7 @@ jobs:
           COVERAGE_OUTPUT_DIR: coverage-data
         run: ./run_tests_containers.sh ${{ matrix.python-version }}
       - name: Keep the coverage data of Python ${{ matrix.python-version }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: coverage-data-${{ matrix.python-version }}
           path: coverage-data/*.dat
@@ -96,13 +100,15 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v7
-      - name: Set up Python
-        uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           python-version: "3.14"
       - name: Get the coverage data of every version
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: coverage-data-*
           merge-multiple: true
@@ -113,13 +119,9 @@ jobs:
         # 3.6 at 6.2): the data format is compatible and .coveragerc maps the
         # in-container paths back to this checkout.
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install coverage
-          coverage combine coverage-data/*.dat
-          coverage report
+          uv run --locked --only-group coverage coverage combine coverage-data/*.dat
+          uv run --locked --only-group coverage coverage report
       - name: Coveralls
         env:
           COVERALLS_REPO_TOKEN: ${{ secrets.COVERALLS_TOKEN }}
-        run: |
-          pip install coveralls
-          coveralls
+        run: uv run --locked --only-group coverage coveralls

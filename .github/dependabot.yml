@@ -1,9 +1,9 @@
 version: 2
 
 updates:
-  # The library itself has no runtime dependencies. The two surfaces worth
-  # watching are the documentation toolchain and the GitHub Actions used by the
-  # workflows.
+  # The library itself has no runtime dependencies. The surfaces worth watching
+  # are the documentation toolchain, the tools of the workflows and the GitHub
+  # Actions they use.
 
   # Documentation dependencies (Sphinx + MyST, pinned in docs/requirements.txt)
   - package-ecosystem: "pip"
@@ -21,6 +21,22 @@ updates:
       # Sphinx and its plugins move together: a single pull request avoids
       # proposing a version of one that no longer matches the others
       documentation:
+        patterns:
+          - "*"
+
+  # Tools of the CI and publish workflows (dependency groups, locked in uv.lock)
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "Update"
+    groups:
+      tools:
         patterns:
           - "*"
 
