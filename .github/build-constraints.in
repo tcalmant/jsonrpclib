@@ -1,0 +1,5 @@
+# Build backend of the publish workflow, pinned with its hashes.
+# Regenerate build-constraints.txt after a change:
+#
+#     uv pip compile --python-version 3.13 --generate-hashes .github/build-constraints.in -o .github/build-constraints.txt
+setuptools>=77

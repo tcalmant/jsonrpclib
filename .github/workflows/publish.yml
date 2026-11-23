@@ -2,7 +2,8 @@ name: Publish
 
 # Builds, signs and publishes a release of jsonrpclib-pelix.
 #
-# Pushing a signed tag is the only action needed to release: this workflow then
+# Pushing a tag is the only action needed to release (the maintainer signs it,
+# but the workflow does not check the signature): this workflow then
 # builds the artifacts, attests their provenance, uploads them to PyPI using
 # Trusted Publishing, generates the SBOM of what was actually built and creates
 # the GitHub release, with notes taken from docs/changelog.md.
@@ -15,20 +16,18 @@ name: Publish
 # as a trusted publisher for the "jsonrpclib-pelix" project, on PyPI and (for
 # rehearsals) on TestPyPI. See https://docs.pypi.org/trusted-publishers/
 #
-# The workflow_dispatch entry publishes to TestPyPI instead, to rehearse a
-# release without creating a tag: it stops before the GitHub release.
+# The workflow_dispatch entry only publishes to TestPyPI, to rehearse a release
+# (on a branch or on an existing tag): it stops before the GitHub release.
+#
+# The tools (build backend, twine, cyclonedx-bom) are pinned with their hashes,
+# in .github/build-constraints.txt and uv.lock, and no cache is restored: they
+# run where the distributions are built or checked, before the attestation.
 
 on:
   push:
     # The project tags releases with a "v"-prefixed version number ("v1.2.0").
     tags: ["v[0-9]*"]
   workflow_dispatch:
-    inputs:
-      target:
-        description: Index to publish to
-        type: choice
-        options: [testpypi, pypi]
-        default: testpypi
 
 permissions:
   contents: read
@@ -44,15 +43,15 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          enable-cache: true
+          enable-cache: false
           python-version: "3.13"
 
       - name: Check the declared version
-        # The version is repeated in pyproject.toml, setup.py and in every
-        # module, both as a __version_info__ tuple and as a ":version:"
-        # docstring field: this ensures the release does not ship a
-        # half-applied version bump. The tag carries a "v" prefix the declared
-        # version does not, so it is stripped. Outside of a tag, only the
+        # The version is repeated in pyproject.toml and in every module, both
+        # as a __version_info__ tuple and as a ":version:" docstring field
+        # (setup.py reads it from the package): this ensures the release does
+        # not ship a half-applied version bump. The tag carries a "v" prefix
+        # the declared version does not, so it is stripped. Outside of a tag, only the
         # consistency of the tree is checked.
         env:
           REF_TYPE: ${{ github.ref_type }}
@@ -60,16 +59,15 @@ jobs:
         run: |
           if [ "$REF_TYPE" = "tag" ]; then
             python .github/scripts/check_version.py "${REF_NAME#v}"
+            # Refuses an undated changelog before anything is published
+            python .github/scripts/release_notes.py "${REF_NAME#v}" \
+              --output /dev/null
           else
             python .github/scripts/check_version.py
           fi
 
       - name: Build the distributions
-        run: uv build
-
-      - name: Check the distributions
-        # Ensures PyPI will accept the description rendered from README.md
-        run: uvx twine check --strict dist/*
+        run: uv build --build-constraints .github/build-constraints.txt --require-hashes
 
       - name: Store the distributions as an artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -77,6 +75,32 @@ jobs:
           name: jsonrpclib-dist
           path: dist/
           if-no-files-found: error
+
+  check:
+    # Separate from the build: twine runs on the stored distributions, so it
+    # can't change what is attested and published
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+          python-version: "3.13"
+
+      - name: Get the distributions
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: jsonrpclib-dist
+          path: dist/
+
+      - name: Check the distributions
+        # Ensures PyPI will accept the description rendered from README.md
+        run: uv run --locked --only-group release twine check --strict dist/*
 
   provenance:
     needs: build
@@ -114,7 +138,8 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          enable-cache: true
+          enable-cache: false
+          python-version: "3.13"
 
       - name: Get the distributions
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -132,7 +157,7 @@ jobs:
       - name: Generate the SBOM
         run: |
           for format in JSON XML; do
-            uvx --from cyclonedx-bom cyclonedx-py requirements requirements-sbom.txt \
+            uv run --locked --only-group release cyclonedx-py requirements requirements-sbom.txt \
               --pyproject pyproject.toml \
               --mc-type library \
               --output-reproducible \
@@ -183,7 +208,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [build, provenance, sbom]
+    needs: [build, check, provenance, sbom]
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -193,8 +218,10 @@ jobs:
       id-token: write
 
     environment:
-      name: ${{ inputs.target == 'testpypi' && 'testpypi' || 'pypi' }}
-      url: ${{ inputs.target == 'testpypi' && 'https://test.pypi.org/p/jsonrpclib-pelix' || 'https://pypi.org/p/jsonrpclib-pelix' }}
+      # Only a pushed tag publishes to PyPI: a manual run goes to TestPyPI,
+      # even on a tag
+      name: ${{ github.event_name == 'push' && github.ref_type == 'tag' && 'pypi' || 'testpypi' }}
+      url: ${{ github.event_name == 'push' && github.ref_type == 'tag' && 'https://pypi.org/p/jsonrpclib-pelix' || 'https://test.pypi.org/p/jsonrpclib-pelix' }}
 
     steps:
       - name: Get the distributions
@@ -206,7 +233,7 @@ jobs:
       - name: Publish the distributions
         uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
         with:
-          repository-url: ${{ inputs.target == 'testpypi' && 'https://test.pypi.org/legacy/' || 'https://upload.pypi.org/legacy/' }}
+          repository-url: ${{ github.event_name == 'push' && github.ref_type == 'tag' && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
           # PEP 740: PyPI verifies the attestation against the trusted publisher
           # and shows it next to each file
           attestations: true
@@ -214,8 +241,9 @@ jobs:
 
   release:
     needs: [build, sbom, publish]
-    # A release is only created for a tag: the TestPyPI rehearsal stops here
-    if: github.ref_type == 'tag'
+    # A release is only created for a pushed tag: the TestPyPI rehearsal
+    # stops here
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
