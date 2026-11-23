@@ -4,7 +4,7 @@
 # Read the Docs.
 # Do not edit the .txt by hand, regenerate it instead:
 #
-#     uv pip compile --python-version 3.14 docs/requirements.in -o docs/requirements.txt
+#     uv pip compile --python-version 3.14 --generate-hashes docs/requirements.in -o docs/requirements.txt
 #
 # The Python version must match the interpreter declared in .readthedocs.yaml.
 myst-parser
