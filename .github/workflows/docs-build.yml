@@ -7,11 +7,11 @@ name: Docs build
 
 on:
   push:
-    branches: [v1, v2, v3, ci-test]
+    branches: [main]
     paths:
       - "docs/**"
   pull_request:
-    branches: [v1, v2, v3]
+    branches: [main]
     paths:
       - "docs/**"
   workflow_dispatch:
@@ -25,10 +25,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv and Python
-        uses: astral-sh/setup-uv@v9.0.0
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           enable-cache: true
           # Must match the interpreter declared in .readthedocs.yaml
