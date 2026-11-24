@@ -230,6 +230,85 @@ class ErrorDetailsTests(unittest.TestCase):
         self.assertNotIn("concatenate", message)
         self.assertIn("TypeError", self.log_handler.get_text())
 
+    def test_constructor_errors_not_quoted(self):
+        """
+        Tests that the text of an exception raised by a constructor goes to
+        the logs, not to the peer, unlike the errors of the class translation
+        itself, unless the details are explicitly allowed
+        """
+
+        class Leaky(object):
+            def __init__(self, value):
+                raise RuntimeError(SECRET)
+
+        class LeakyType(object):
+            # jsonclass translates a TypeError: it must not quote this one
+            def __init__(self, value):
+                raise TypeError(SECRET)
+
+        config = jsonrpclib.config.Config()
+        config.classes.add(Leaky)
+        config.classes.add(LeakyType)
+        dispatcher = SimpleJSONRPCDispatcher(config=config)
+        dispatcher.register_function(boom)
+        expected = {
+            "Leaky": "RuntimeError",
+            "LeakyType": "Error instantiating LeakyType",
+            "Unknown": "not registered",
+        }
+        jsonclass_logger = logging.getLogger("jsonrpclib.jsonclass")
+        jsonclass_logger.addHandler(self.log_handler)
+        try:
+            for name, text in expected.items():
+                request = json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "boom",
+                        "params": [{"__jsonclass__": [name, [1]]}],
+                    }
+                )
+                with sub_test(self, name=name):
+                    del self.log_handler.records[:]
+                    answer = dispatcher._marshaled_dispatch(request)
+                    self.assertIn(text, answer)
+                    self.assertNotIn(SECRET, answer)
+                    self.assertEqual(
+                        SECRET in self.log_handler.get_text(),
+                        name != "Unknown",
+                    )
+
+            # Quoted when explicitly allowed, as the syntax errors
+            config.send_exception_details = True
+            for name in ("Leaky", "LeakyType"):
+                request = json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "boom",
+                        "params": [{"__jsonclass__": [name, [1]]}],
+                    }
+                )
+                with sub_test(self, name=name, details=True):
+                    self.assertIn(
+                        SECRET, dispatcher._marshaled_dispatch(request)
+                    )
+            try:
+                jsonrpclib.loads('{"id": 1,')
+            except Exception as ex:
+                # Its text depends on the JSON library
+                detail = str(ex)
+            for details in (False, True):
+                config.send_exception_details = details
+                with sub_test(self, syntax=True, details=details):
+                    error = json.loads(
+                        dispatcher._marshaled_dispatch('{"id": 1,')
+                    )["error"]
+                    self.assertEqual(-32700, error["code"])
+                    self.assertEqual(details, detail in error["message"])
+        finally:
+            jsonclass_logger.removeHandler(self.log_handler)
+
     def test_peer_strings_escaped_in_logs(self):
         """
         Tests that the method name given by the peer can't forge log lines,

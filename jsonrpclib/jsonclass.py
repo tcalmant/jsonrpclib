@@ -27,7 +27,9 @@ The serialization module
 
 # Standard library
 import inspect
+import logging
 import re
+import sys
 
 # Local package
 import jsonrpclib.config
@@ -51,6 +53,9 @@ SUPPORTED_TYPES = (
 
 # Regex of invalid module characters
 INVALID_MODULE_CHARS = r"[^a-zA-Z0-9\_\.]"
+
+# Logger of this module
+_logger = logging.getLogger(__name__)
 
 # Maximum number of characters of a class name quoted in an error message
 MAX_QUOTED_NAME_SIZE = 128
@@ -374,25 +379,34 @@ def load(obj, classes=None, config=jsonrpclib.config.DEFAULT):
     json_class = _load_class(json_module_clean, classes, config)
 
     # Create the object
-    if isinstance(params, utils.ListType):
-        try:
-            new_obj = json_class(*params)
-        except TypeError as ex:
-            raise TranslationError(
-                "Error instantiating {0}: {1}".format(json_class.__name__, ex)
-            )
-    elif isinstance(params, utils.DictType):
-        try:
-            new_obj = json_class(**params)
-        except TypeError as ex:
-            raise TranslationError(
-                "Error instantiating {0}: {1}".format(json_class.__name__, ex)
-            )
-    else:
+    if not isinstance(params, (utils.ListType, utils.DictType)):
         raise TranslationError(
             "Constructor args must be a dict or a list, not {0}".format(
                 type(params).__name__
             )
+        )
+
+    try:
+        if isinstance(params, utils.ListType):
+            new_obj = json_class(*params)
+        else:
+            new_obj = json_class(**params)
+    except TypeError as ex:
+        if (
+            sys.exc_info()[2].tb_next is not None
+            and not config.send_exception_details
+        ):
+            # Raised inside the constructor, not by the binding of the
+            # arguments: may describe the server, so only logged
+            _logger.warning(
+                "Error instantiating %s: %r", json_class.__name__, str(ex)
+            )
+            raise TranslationError(
+                "Error instantiating {0}".format(json_class.__name__)
+            )
+
+        raise TranslationError(
+            "Error instantiating {0}: {1}".format(json_class.__name__, ex)
         )
 
     # Remove the class information, as it must be ignored during the

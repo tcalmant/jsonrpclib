@@ -585,15 +585,14 @@ class SerializationTests(unittest.TestCase):
         Tests that a class which can't be built with the given arguments gives
         a TranslationError, not the raw TypeError
         """
-        # Bean.__init__ takes no argument
+        # Bean.__init__ takes no argument: the binding error is quoted
         for params in ([1, 2, 3], {"unexpected": True}):
-            self.assertRaises(
-                TranslationError,
-                load,
-                {"__jsonclass__": ["Bean", params]},
-                None,
-                self.config,
-            )
+            try:
+                load({"__jsonclass__": ["Bean", params]}, None, self.config)
+            except TranslationError as ex:
+                self.assertIn("argument", str(ex))
+            else:
+                self.fail("No error raised")
 
     def test_load_constructor_arguments_type(self):
         """

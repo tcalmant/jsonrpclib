@@ -75,6 +75,7 @@ except AttributeError:
 
 # Local modules
 import jsonrpclib.config
+import jsonrpclib.jsonclass
 import jsonrpclib.threadpool
 import jsonrpclib.utils as utils
 from jsonrpclib import Fault
@@ -352,14 +353,29 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
         try:
             request = jsonrpclib.loads(data, self.json_config)
         except Exception as ex:
-            # Parsing/loading error
+            # Parsing/loading error. Only the messages of the class translation
+            # are quoted, unless explicitly allowed: a constructor of a
+            # registered class may describe the server. The message may quote
+            # the request: bounded.
+            detail = _echoed_request(str(ex))
             fault = Fault(
                 -32700,
-                "Request %s invalid. (%s:%s)"
-                % (_echoed_request(data), type(ex).__name__, ex),
+                "Request %s invalid. (%s%s)"
+                % (
+                    _echoed_request(data),
+                    type(ex).__name__,
+                    (
+                        ":" + detail
+                        if isinstance(ex, jsonrpclib.jsonclass.TranslationError)
+                        or self.json_config.send_exception_details
+                        else ""
+                    ),
+                ),
                 config=self.json_config,
             )
-            _logger.warning("Error parsing request: %r", fault.faultString)
+            _logger.warning(
+                "Error parsing request: %r (%r)", fault.faultString, detail
+            )
             return fault.response()
 
         # Get the response dictionary
