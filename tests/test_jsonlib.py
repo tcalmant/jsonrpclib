@@ -13,6 +13,7 @@ except ImportError:
 
 import json
 import os
+import sys
 import unittest
 
 import jsonrpclib.jsonlib as jsonlib
@@ -322,3 +323,32 @@ class TestJsonLibLoading(unittest.TestCase):
         finally:
             # Reload the module
             imp_reload(orjson)
+
+    def test_orjson_version(self):
+        """
+        Tests that the orjson versions aborting on invalid input are ignored
+        """
+        real = sys.modules.get("orjson")
+        fake = type(sys)("orjson")
+        fake.loads, fake.dumps = json.loads, json.dumps
+        try:
+            sys.modules["orjson"] = fake
+            for version, accepted in (
+                ("3.6.1", False),
+                ("3.6.5", False),
+                ("3.6.6", True),
+                ("3.10.15", True),
+            ):
+                fake.__version__ = version
+                if accepted:
+                    loader, _ = jsonlib.OrJsonHandler().get_methods()
+                    self.assertIs(loader, json.loads, version)
+                else:
+                    self.assertRaises(
+                        ImportError, jsonlib.OrJsonHandler().get_methods
+                    )
+        finally:
+            if real is None:
+                del sys.modules["orjson"]
+            else:
+                sys.modules["orjson"] = real
