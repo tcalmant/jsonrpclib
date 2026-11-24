@@ -8,10 +8,12 @@ Tests to verify the additional headers feature
 
 # Standard library
 import contextlib
+import errno
 import re
 import socket
 import sys
 import threading
+import time
 import unittest
 
 try:
@@ -437,7 +439,8 @@ class QuietHandler(SimpleJSONRPCRequestHandler):
 
 class RequestFilterTests(unittest.TestCase):
     """
-    Checks the requests refused before being read: from web pages, too large
+    Checks the requests refused before being read: from web pages, too large,
+    or never finished
     """
 
     def serve(self, handler=QuietHandler):
@@ -450,6 +453,7 @@ class RequestFilterTests(unittest.TestCase):
             (HOST, 0), requestHandler=handler, logRequests=False
         )
         srv.register_function(lambda: "pong", "ping")
+        srv.register_function(time.sleep, "sleep")
         thread = threading.Thread(target=srv.serve_forever)
         thread.daemon = True
         thread.start()
@@ -585,3 +589,133 @@ class RequestFilterTests(unittest.TestCase):
         self.assertIn(
             b"200", self.post(port, "Content-Type: application/json\r\n")
         )
+
+    def test_idle_client(self):
+        """
+        Tests that a client which stops sending its request doesn't block the
+        server
+        """
+        self.assertIsNotNone(SimpleJSONRPCRequestHandler.timeout)
+
+        class _ShortTimeoutHandler(QuietHandler):
+            timeout = 0.5
+
+        port = self.serve(_ShortTimeoutHandler)
+        idle = socket.create_connection((HOST, port))
+        try:
+            idle.sendall(
+                b"POST / HTTP/1.0\r\nContent-Type: application/json\r\n"
+                b"Content-Length: 10\r\n\r\n"
+            )
+            # raw_post() has a timeout of its own: ServerProxy has none yet
+            self.assertIn(
+                b"200", self.post(port, "Content-Type: application/json\r\n")
+            )
+
+            # The idle client gets no answer: a timeout is not a server error
+            idle.settimeout(5)
+            self.assertEqual(b"", idle.recv(1024))
+        finally:
+            idle.close()
+
+    def test_setup_not_chained(self):
+        """
+        Tests that a handler whose setup() doesn't call the one of
+        SimpleJSONRPCRequestHandler, as 1.2.0 allowed, still answers
+        """
+        import jsonrpclib.SimpleJSONRPCServer as server_module
+
+        class _OldSetupHandler(QuietHandler):
+            def setup(self):
+                server_module.SimpleXMLRPCRequestHandler.setup(self)
+
+        port = self.serve(_OldSetupHandler)
+        self.assertIn(
+            b"200", self.post(port, "Content-Type: application/json\r\n")
+        )
+
+    def test_slow_call(self):
+        """
+        Tests that the request deadline doesn't limit the call itself
+        """
+
+        class _ShortDeadlineHandler(QuietHandler):
+            request_timeout = 0.5
+
+        port = self.serve(_ShortDeadlineHandler)
+        client = jsonrpclib.ServerProxy("http://{0}:{1}".format(HOST, port))
+        self.assertIsNone(client.sleep(1))
+
+    def test_read_error_after_deadline(self):
+        """
+        Tests that a failed read of a connection cut by the request deadline
+        (as a TLS socket does) is not reported as a server error, unlike one
+        before the deadline
+        """
+        for wait, reported in ((1, False), (0, True)):
+
+            class _ReadErrorHandler(QuietHandler):
+                request_timeout = 0.3
+                escaped = []
+                done = threading.Event()
+
+                def handle_one_request(self):
+                    time.sleep(wait)
+                    # As SSLSocket.read once the connection is shut down
+                    raise socket.error(errno.EPIPE, "Broken pipe")
+
+                def handle(self):
+                    try:
+                        QuietHandler.handle(self)
+                    except Exception as ex:
+                        # Would reach the handle_error() of the server
+                        self.escaped.append(ex)
+                    finally:
+                        self.done.set()
+
+            with sub_test(self, wait=wait):
+                port = self.serve(_ReadErrorHandler)
+                client = socket.create_connection((HOST, port))
+                try:
+                    self.assertTrue(_ReadErrorHandler.done.wait(5))
+                finally:
+                    client.close()
+                self.assertEqual(reported, bool(_ReadErrorHandler.escaped))
+
+    def test_slow_client(self):
+        """
+        Tests that a client sending its request one byte at a time, within
+        the socket timeout, is cut at the request deadline
+        """
+        self.assertTrue(SimpleJSONRPCRequestHandler.request_timeout)
+
+        class _ShortDeadlineHandler(QuietHandler):
+            timeout = 5
+            request_timeout = 1
+
+        port = self.serve(_ShortDeadlineHandler)
+        slow = socket.create_connection((HOST, port))
+        data = (
+            b"POST / HTTP/1.0\r\nContent-Type: application/json\r\n"
+            b"Content-Length: 1000\r\n\r\n" + b" " * 1000
+        )
+        try:
+            start = time.time()
+            closed = False
+            for idx in range(len(data)):
+                try:
+                    slow.sendall(data[idx : idx + 1])
+                except (OSError, socket.error):
+                    closed = True
+                    break
+                time.sleep(0.1)
+                if time.time() - start > 4:
+                    break
+            if not closed:
+                # The server may have closed its side without a reset
+                slow.settimeout(1)
+                closed = slow.recv(1) == b""
+            self.assertTrue(closed)
+            self.assertLess(time.time() - start, 4)
+        finally:
+            slow.close()

@@ -31,10 +31,14 @@ from __future__ import print_function
 
 # Standard library
 import logging
+import select
 import socket
 import sys
+import threading
+import time
 import traceback
 import uuid
+import weakref
 
 try:
     # Python 3
@@ -79,6 +83,25 @@ import jsonrpclib.jsonclass
 import jsonrpclib.threadpool
 import jsonrpclib.utils as utils
 from jsonrpclib import Fault
+
+# Python 2.7 has no monotonic clock
+_clock = getattr(time, "monotonic", time.time)
+
+
+def _readable(sock):
+    """
+    Tells if data is waiting on a socket, without blocking
+
+    :param sock: A socket
+    :return: True if a read wouldn't block
+    """
+    if hasattr(select, "poll"):
+        # select() refuses the descriptors from 1024, common under a flood
+        poller = select.poll()
+        poller.register(sock, select.POLLIN)
+        return bool(poller.poll(0))
+    return bool(select.select([sock], [], [], 0)[0])
+
 
 # ------------------------------------------------------------------------------
 
@@ -725,6 +748,16 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
     # specific server; None uses the value of MAX_REQUEST_SIZE.
     max_request_size = None
 
+    # Timeout of the socket operations, in seconds (None: no timeout): an
+    # idle client must not hold the server
+    timeout = 30
+
+    # Maximum time to receive a request, TLS handshake, headers and body
+    # included, in seconds (None: no limit): the socket timeout restarts at
+    # each byte received, so a client sending one byte at a time would hold
+    # the server. The call of the method is not included.
+    request_timeout = 30
+
     # Maximum number of bytes read from the socket at once
     max_chunk_size = 10 * 1024 * 1024
 
@@ -749,6 +782,84 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
     # sends them, and a small one can expand to the size limit, which costs
     # about 50 times its size in memory once parsed
     accept_gzip_requests = False
+
+    # Timer of the request deadline, set by setup(): a subclass of 1.2.0 may
+    # override setup() without calling this one
+    _deadline = None
+
+    # Set when the request deadline cut the connection
+    _late = False
+
+    def setup(self):
+        """
+        Starts the deadline of the reception of the request
+        """
+        SimpleXMLRPCRequestHandler.setup(self)
+        self._deadline = None
+        # The wait in the queue of PooledJSONRPCServer counts: else queued
+        # silent clients hold the workers one batch after the other
+        accepted = getattr(self.server, "_accepted", {}).pop(self.request, None)
+        if self.request_timeout:
+            delay = self.request_timeout
+            if accepted is not None:
+                delay = max(0, accepted + delay - _clock())
+                if not delay:
+                    # Served only if its request is already waiting: a
+                    # complete request queued behind slow calls is, while an
+                    # idle connection would hold the worker for the timeout
+                    waiting = bool(self.timeout) and _readable(self.connection)
+                    _logger.warning(
+                        "Request timeout expired in the queue for %r: %s",
+                        self.client_address,
+                        "socket timeout given" if waiting else "closed",
+                    )
+                    if waiting:
+                        delay = self.timeout
+                elif self.timeout:
+                    delay = max(delay, self.timeout)
+            self._deadline = threading.Timer(delay, self._close_late_request)
+            self._deadline.daemon = True
+            self._deadline.start()
+
+    def _close_late_request(self):
+        """
+        Unblocks the reads of the handler: the request took too long to come
+        """
+        self._late = True
+        self.close_connection = True
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except (OSError, socket.error):
+            # Already closed
+            pass
+
+    def handle(self):
+        """
+        Handles the requests of the connection, without reporting a failed
+        read of a connection cut by the request deadline
+        """
+        try:
+            SimpleXMLRPCRequestHandler.handle(self)
+        except (OSError, socket.error):
+            if not self._late:
+                raise
+            # A TLS socket fails to read once shut down: not a server error
+            self.log_error("Request timed out")
+
+    def _cancel_deadline(self):
+        """
+        Stops the deadline: the request has been received
+        """
+        if self._deadline is not None:
+            self._deadline.cancel()
+            self._deadline = None
+
+    def finish(self):
+        """
+        Cancels the deadline of a request answered before it
+        """
+        self._cancel_deadline()
+        SimpleXMLRPCRequestHandler.finish(self)
 
     def _send_fault_response(self, status, message, config):
         """
@@ -873,6 +984,11 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
                     break
                 chunks.append(raw_chunk)
                 size_remaining -= len(raw_chunk)
+            if size_remaining:
+                # Client gone, or deadline passed: nothing to answer to
+                self.close_connection = True
+                return
+            self._cancel_deadline()
             raw_data = b"".join(chunks)
 
             try:
@@ -909,6 +1025,11 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
 
             # No exception: send a 200 OK
             self.send_response(200)
+        except socket.timeout:
+            # The client stopped sending its request: not a server error
+            self.log_error("Request timed out")
+            self.close_connection = True
+            return
         except Exception:
             # Exception: send 500 Server Error.
             # KeyboardInterrupt and SystemExit are let through, so that they
@@ -1057,6 +1178,11 @@ class PooledJSONRPCServer(socketserver.ThreadingMixIn, SimpleJSONRPCServer):
         # Store the thread pool
         self.__request_pool = thread_pool
 
+        # Acceptance time of the queued requests, read by the handler. Weak
+        # keys: a request refused by a full queue, or given to a handler
+        # without our setup(), never pops its entry.
+        self._accepted = weakref.WeakKeyDictionary()
+
         # Prepare the server
         SimpleJSONRPCServer.__init__(
             self,
@@ -1073,6 +1199,7 @@ class PooledJSONRPCServer(socketserver.ThreadingMixIn, SimpleJSONRPCServer):
         """
         Handle a client request: queue it in the thread pool
         """
+        self._accepted[request] = _clock()
         self.__request_pool.enqueue(
             self.process_request_thread, request, client_address
         )
