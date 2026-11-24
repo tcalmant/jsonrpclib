@@ -33,7 +33,7 @@ from jsonrpclib.SimpleJSONRPCServer import (
 from jsonrpclib.utils import to_bytes
 
 # Tests utilities
-from tests.utilities import raw_post, response_body
+from tests.utilities import raw_post, response_body, sub_test
 
 # ------------------------------------------------------------------------------
 
@@ -216,6 +216,44 @@ class ErrorDetailsTests(unittest.TestCase):
         code, message = self.call_error(client.add, 1, 2, 3)
         self.assertEqual(-32602, code)
         self.assertIn("Invalid parameters", message)
+
+    def test_peer_strings_escaped_in_logs(self):
+        """
+        Tests that the method name given by the peer can't forge log lines,
+        nor flood them
+        """
+        client = self.make_client()
+        for name in ("x\nFAKE LOG LINE: admin logged in", "x" * 100000):
+            with sub_test(self, name=name[:10]):
+                del self.log_handler.records[:]
+                code, message = self.call_error(getattr(client, name))
+                self.assertEqual(-32601, code)
+                self.assertLess(len(message), 1000)
+                text = self.log_handler.get_text()
+                self.assertNotIn("\nFAKE", text)
+                self.assertLess(len(text), 1000)
+
+                # Same for a class name and for a parameter name
+                for error, method, params in (
+                    ("-32700", "boom", [{"__jsonclass__": [name, []]}]),
+                    ("-32602", "add", {name: 1}),
+                ):
+                    del self.log_handler.records[:]
+                    body = self.post_body(
+                        json.dumps(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": 1,
+                                "method": method,
+                                "params": params,
+                            }
+                        )
+                    )
+                    self.assertIn(error, body)
+                    self.assertLess(len(body), 1000)
+                    text = self.log_handler.get_text()
+                    self.assertNotIn("\nFAKE", text)
+                    self.assertLess(len(text), 1000)
 
     def test_request_handler_error(self):
         """

@@ -52,6 +52,9 @@ SUPPORTED_TYPES = (
 # Regex of invalid module characters
 INVALID_MODULE_CHARS = r"[^a-zA-Z0-9\_\.]"
 
+# Maximum number of characters of a class name quoted in an error message
+MAX_QUOTED_NAME_SIZE = 128
+
 # Classes which are always accepted by load(), whatever the registry and the
 # allow_dynamic_classes flag contain: harmless standard value types which dump()
 # handles specially and which load() must therefore be able to rebuild.
@@ -74,6 +77,17 @@ class TranslationError(Exception):
     """
     Unmarshalling exception
     """
+
+
+def _quoted(name):
+    """
+    Bounds and escapes a name given by the peer, to quote it in an error
+    message which can reach the logs
+
+    :param name: A name given by the peer
+    :return: The representation of the beginning of the name
+    """
+    return repr(name[:MAX_QUOTED_NAME_SIZE])
 
 
 def _slots_finder(clazz, fields_set):
@@ -281,7 +295,9 @@ def _load_class(name, classes, config):
         raise TranslationError(
             "Class {0} is not registered: it won't be imported. Add it to the "
             "classes registry (config.classes.add()) or, if the peer is "
-            "trusted, set Config(allow_dynamic_classes=True).".format(name)
+            "trusted, set Config(allow_dynamic_classes=True).".format(
+                _quoted(name)
+            )
         )
 
     # ... a dynamically imported class
@@ -349,7 +365,9 @@ def load(obj, classes=None, config=jsonrpclib.config.DEFAULT):
     json_module_clean = re.sub(INVALID_MODULE_CHARS, "", orig_module_name)
     if json_module_clean != orig_module_name:
         raise TranslationError(
-            "Module name {0} has invalid characters.".format(orig_module_name)
+            "Module name {0} has invalid characters.".format(
+                _quoted(orig_module_name)
+            )
         )
 
     # Load the class

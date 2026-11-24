@@ -7,12 +7,34 @@ Tests utility classes
 """
 
 # Standard library
+import contextlib
 import socket
 import threading
 
 # JSON-RPC library
 from jsonrpclib.SimpleJSONRPCServer import SimpleJSONRPCServer
 from jsonrpclib.utils import to_bytes
+
+# ------------------------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def sub_test(test_case, **params):
+    """
+    TestCase.subTest(), which the unittest of Python 2.7 doesn't have: there,
+    the first failing case stops the test
+
+    :param test_case: The running TestCase
+    :param params: The parameters describing the case
+    """
+    try:
+        context = test_case.subTest(**params)
+    except AttributeError:
+        yield
+    else:
+        with context:
+            yield
+
 
 # ------------------------------------------------------------------------------
 # Test methods

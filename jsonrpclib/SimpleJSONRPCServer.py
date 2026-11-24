@@ -133,8 +133,11 @@ def _echoed_request(content):
     if len(content) <= MAX_ECHOED_REQUEST_SIZE:
         return content
 
-    return "{0}... ({1} characters)".format(
-        content[:MAX_ECHOED_REQUEST_SIZE], len(content)
+    # The % operator, here and in the messages quoting the peer: unlike
+    # str.format(), it accepts a non-ASCII unicode argument on Python 2.7
+    return "%s... (%d characters)" % (
+        content[:MAX_ECHOED_REQUEST_SIZE],
+        len(content),
     )
 
 
@@ -189,7 +192,7 @@ def validate_request(request, json_config):
             "Request must be a dict, not {0}".format(type(request).__name__),
             config=json_config,
         )
-        _logger.warning("Invalid request content: %s", fault)
+        _logger.warning("Invalid request content: %r", fault.faultString)
         return fault
 
     # Get the request ID
@@ -204,7 +207,7 @@ def validate_request(request, json_config):
             rpcid=rpcid,
             config=json_config,
         )
-        _logger.warning("No version in request: %s", fault)
+        _logger.warning("No version in request: %r", fault.faultString)
         return fault
 
     # Default parameters: empty list
@@ -227,7 +230,7 @@ def validate_request(request, json_config):
             rpcid=rpcid,
             config=json_config,
         )
-        _logger.warning("Invalid request content: %s", fault)
+        _logger.warning("Invalid request content: %r", fault.faultString)
         return fault
 
     # Valid request
@@ -289,7 +292,7 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
                 "Request invalid -- no request data.",
                 config=self.json_config,
             )
-            _logger.warning("Invalid request: %s", fault)
+            _logger.warning("Invalid request: %r", fault.faultString)
             return fault.dump()
 
         if isinstance(request, utils.ListType):
@@ -352,12 +355,11 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
             # Parsing/loading error
             fault = Fault(
                 -32700,
-                "Request {0} invalid. ({1}:{2})".format(
-                    _echoed_request(data), type(ex).__name__, ex
-                ),
+                "Request %s invalid. (%s:%s)"
+                % (_echoed_request(data), type(ex).__name__, ex),
                 config=self.json_config,
             )
-            _logger.warning("Error parsing request: %s", fault)
+            _logger.warning("Error parsing request: %r", fault.faultString)
             return fault.response()
 
         # Get the response dictionary
@@ -421,7 +423,8 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
             except Exception:
                 # Return a fault
                 fault = _server_error_fault(
-                    config, "calling method {0}".format(method)
+                    config,
+                    "calling method {0!r}".format(_echoed_request(method)),
                 )
                 return fault.dump()
 
@@ -494,27 +497,32 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
                 else:
                     return func(**params)
             except TypeError as ex:
-                # Maybe the parameters are wrong
-                fault = Fault(
-                    -32602, "Invalid parameters: {0}".format(ex), config=config
+                # Maybe the parameters are wrong. Bounded: the name of an
+                # unexpected parameter is chosen by the peer
+                message = _echoed_request(str(ex))
+                # repr(): the message may hold control characters
+                _logger.warning("Invalid call parameters: %r", message)
+                return Fault(
+                    -32602,
+                    "Invalid parameters: {0}".format(message),
+                    config=config,
                 )
-                _logger.warning("Invalid call parameters: %s", fault)
-                return fault
             except Exception:
                 # Method exception.
                 # KeyboardInterrupt and SystemExit are let through: they mean
                 # the server is being stopped, not that the call failed
                 return _server_error_fault(
-                    config, "calling method {0}".format(method)
+                    config,
+                    "calling method {0!r}".format(_echoed_request(method)),
                 )
         else:
             # Unknown method
             fault = Fault(
                 -32601,
-                "Method {0} not supported.".format(method),
+                "Method %s not supported." % _echoed_request(method),
                 config=config,
             )
-            _logger.warning("Unknown method: %s", fault)
+            _logger.warning("Unknown method: %r", _echoed_request(method))
             return fault
 
 

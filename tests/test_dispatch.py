@@ -19,6 +19,9 @@ import unittest
 from jsonrpclib.SimpleJSONRPCServer import SimpleJSONRPCDispatcher
 from jsonrpclib.threadpool import ThreadPool
 
+# Tests utilities
+from tests.utilities import sub_test
+
 # ------------------------------------------------------------------------------
 
 
@@ -125,6 +128,36 @@ class DispatchMethodTests(unittest.TestCase):
 
         self.assertEqual(-32603, answer["error"]["code"])
         self.assertNotIn("No luck", answer["error"]["message"])
+
+
+# ------------------------------------------------------------------------------
+
+
+class RequestLimitsTests(unittest.TestCase):
+    """
+    Checks the requests refused by the dispatcher
+    """
+
+    def test_non_ascii_request(self):
+        """
+        Tests that the errors quoting a non-ASCII request (unicode on Python
+        2.7) are answered
+        """
+        # Unicode on Python 2.7 too, where black drops the u prefix
+        accent = b"\xc3\xa9".decode("utf-8")
+        start = '{"jsonrpc": "2.0", "id": 1, "method": "'
+        dispatcher = SimpleJSONRPCDispatcher()
+        for body, code in (
+            (start + "m" + accent + 'thode"}', -32601),
+            # Unterminated object: an unterminated string makes orjson 3.6.1
+            # abort the interpreter (Python 3.6)
+            (start + accent + '"', -32700),
+            (start + accent * 300 + '"', -32700),
+        ):
+            with sub_test(self, body=body[:50]):
+                response = json.loads(dispatcher._marshaled_dispatch(body))
+                self.assertEqual(code, response["error"]["code"])
+                self.assertIn(accent, response["error"]["message"])
 
 
 # ------------------------------------------------------------------------------
