@@ -8,7 +8,7 @@
 # The project is pure Python, so the official ``python:<version>`` images (the
 # full Debian-based ones, which ship a C toolchain needed to build cjson and
 # friends) are enough. run_tests.sh itself installs and removes the optional
-# JSON backends (orjson, ujson, cjson, simplejson) and tolerates a backend that
+# JSON backends (ujson, cjson, simplejson) and tolerates a backend that
 # will not install on a given interpreter.
 #
 # Usage:

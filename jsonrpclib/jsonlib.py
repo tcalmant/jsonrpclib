@@ -29,8 +29,6 @@ provides a single interface for all
 # Standard library
 import functools
 import json
-import logging
-import re
 import sys
 
 # ------------------------------------------------------------------------------
@@ -145,37 +143,12 @@ class UJsonHandler(JsonHandler):
         return ujson.loads, dumps_ujson
 
 
-class OrJsonHandler(JsonHandler):
-    """
-    Handler based on orjson
-    """
-
-    def get_methods(self):
-        import orjson
-
-        version = tuple(int(x) for x in re.findall(r"\d+", orjson.__version__))
-        if version[:3] < (3, 6, 6):
-            # A peer could abort the interpreter: older versions panic on an
-            # unterminated string holding a non-ASCII character
-            logging.getLogger(__name__).warning(
-                "orjson %s ignored: version 3.6.6 or later required",
-                orjson.__version__,
-            )
-            raise ImportError("orjson version too old")
-
-        def dumps_orjson(obj, encoding="utf-8"):
-            return orjson.dumps(obj).decode(encoding)
-
-        return orjson.loads, dumps_orjson
-
-
 def get_handler():
     # type: () -> JsonHandler
     """
     Returns the best available Json parser
     """
     for handler_class in (
-        OrJsonHandler,
         UJsonHandler,
         SimpleJsonHandler,
         CJsonHandler,

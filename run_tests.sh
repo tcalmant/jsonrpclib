@@ -113,10 +113,6 @@ echo "Initial tests..."
 export JSONRPCLIB_TEST_EXPECTED_LIB=json
 run_coverage run -m pytest "${EXTRA_ARGS[@]}" || exit 1
 
-echo "orJson tests..."
-# Older versions are ignored by jsonlib (see OrJsonHandler)
-run_lib_tests orjson "orjson>=3.6.6" || exit 1
-
 echo "uJson tests..."
 run_lib_tests ujson ujson || exit 1
 

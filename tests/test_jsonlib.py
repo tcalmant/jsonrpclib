@@ -110,13 +110,6 @@ class TestJsonLibLoading(unittest.TestCase):
         except ImportError:
             pass
 
-        try:
-            import orjson
-
-            available.add(orjson.__name__)
-        except ImportError:
-            pass
-
         # Check the availability of the expected best handler
         expected_best = self._get_expected_best(available)
 
@@ -292,76 +285,20 @@ class TestJsonLibLoading(unittest.TestCase):
             imp_reload(simplejson)
             imp_reload(jsonlib)
 
-    def test_orjson(self):
+    def test_orjson_ignored(self):
         """
-        Tests if the orjson methods are really used
-        """
-        try:
-            import orjson  # pylint: disable=import-outside-toplevel
-        except ImportError:
-            return self.skipTest("orjson is missing: ignore")
-
-        # Check if the expected best is right
-        self._check_expected_best("orjson")
-
-        # Kept to restore them: reload() doesn't reset a C extension
-        originals = (orjson.loads, orjson.dumps)
-        try:
-            # Force methods to raise an exception
-            orjson.loads = _fake_loads
-
-            orjson.dumps = lambda *args, **kwargs: _fake_dumps(
-                *args, **kwargs
-            ).encode()  # orjson.dumps returns bytes
-
-            # Reload the module
-            imp_reload(jsonlib)
-
-            # Check the handler
-            handler = jsonlib.get_handler()
-            self.assertIsInstance(handler, jsonlib.OrJsonHandler)
-
-            # Check the methods
-            load_method, dump_method = jsonlib.get_handler_methods()
-            self.assertIs(orjson.loads, _fake_loads)
-            self.assertIs(load_method, _fake_loads)
-            self.assertRaises(
-                NotImplementedError, load_method, TEST_INPUT_MARKER
-            )
-            self.assertRaises(
-                NotImplementedError, dump_method, TEST_OUTPUT_MARKER
-            )
-            self.assertRaises(
-                NotImplementedError, dump_method, TEST_OUTPUT_MARKER, "encoding"
-            )
-        finally:
-            orjson.loads, orjson.dumps = originals
-            imp_reload(orjson)
-            imp_reload(jsonlib)
-
-    def test_orjson_version(self):
-        """
-        Tests that the orjson versions aborting on invalid input are ignored
+        Tests that orjson is not used, even when installed
         """
         real = sys.modules.get("orjson")
         fake = type(sys)("orjson")
-        fake.loads, fake.dumps = json.loads, json.dumps
+        fake.__version__ = "3.10.15"
+        fake.loads = json.loads
+        fake.dumps = lambda obj: json.dumps(obj).encode()
         try:
             sys.modules["orjson"] = fake
-            for version, accepted in (
-                ("3.6.1", False),
-                ("3.6.5", False),
-                ("3.6.6", True),
-                ("3.10.15", True),
-            ):
-                fake.__version__ = version
-                if accepted:
-                    loader, _ = jsonlib.OrJsonHandler().get_methods()
-                    self.assertIs(loader, json.loads, version)
-                else:
-                    self.assertRaises(
-                        ImportError, jsonlib.OrJsonHandler().get_methods
-                    )
+            self.assertNotIn(
+                "orjson", type(jsonlib.get_handler()).__name__.lower()
+            )
         finally:
             if real is None:
                 del sys.modules["orjson"]
