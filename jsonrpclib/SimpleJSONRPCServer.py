@@ -153,7 +153,12 @@ def _echoed_request(content):
              indication of what was left out
     """
     if not isinstance(content, utils.STRING_TYPES):
-        content = "{0}".format(content)
+        try:
+            content = "{0}".format(content)
+        except RuntimeError:
+            # RecursionError (RuntimeError on Python 2.7): nested by the peer
+            # beyond the stack
+            content = "(too deeply nested)"
 
     if len(content) <= MAX_ECHOED_REQUEST_SIZE:
         return content

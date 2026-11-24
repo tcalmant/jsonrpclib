@@ -196,6 +196,16 @@ class RequestLimitsTests(unittest.TestCase):
                 self.assertEqual(code, response["error"]["code"])
                 self.assertIn(accent, response["error"]["message"])
 
+    def test_deep_invalid_request(self):
+        """
+        Tests that an invalid request nested beyond the stack is answered
+        """
+        deep = []
+        for _ in range(100000):
+            deep = [deep]
+        response = SimpleJSONRPCDispatcher()._unmarshaled_dispatch({"x": deep})
+        self.assertEqual(-32600, response["error"]["code"])
+
 
 # ------------------------------------------------------------------------------
 
