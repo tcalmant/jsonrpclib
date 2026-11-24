@@ -92,8 +92,10 @@ __docformat__ = "restructuredtext en"
 # Prepare the logger
 _logger = logging.getLogger(__name__)
 
-# Maximum size of a JSON-RPC request body (0 means unlimited)
-MAX_REQUEST_SIZE = 0
+# Maximum size of a JSON-RPC request body, before and after decompression, in
+# bytes (0 means unlimited). Read at each request, unless the request handler
+# overrides it with its max_request_size attribute
+MAX_REQUEST_SIZE = 10 * 1024 * 1024
 
 # Maximum number of requests in a batch, or of calls in a system.multicall
 # (0 means unlimited)
@@ -718,9 +720,10 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
     server instance without affecting the module-level default.
     """
 
-    # Maximum accepted Content-Length (in bytes). Override in a subclass to
-    # adjust the limit for a specific server.
-    max_request_size = MAX_REQUEST_SIZE
+    # Maximum size of a request body, before and after decompression, in bytes
+    # (0 means unlimited). Override in a subclass to adjust the limit for a
+    # specific server; None uses the value of MAX_REQUEST_SIZE.
+    max_request_size = None
 
     # Maximum number of bytes read from the socket at once
     max_chunk_size = 10 * 1024 * 1024
@@ -801,7 +804,10 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
             return
 
         # Refuse requests exceeding the size limit before reading the body
-        if self.max_request_size and size_remaining > self.max_request_size:
+        max_request_size = self.max_request_size
+        if max_request_size is None:
+            max_request_size = MAX_REQUEST_SIZE
+        if max_request_size and size_remaining > max_request_size:
             self._send_fault_response(413, "Request too large.", config)
             return
 
@@ -829,6 +835,11 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
             except AttributeError:
                 # Available since Python 2.7
                 pass
+
+            if max_request_size and len(raw_data) > max_request_size:
+                # A small compressed body can expand beyond the limit
+                self._send_fault_response(413, "Request too large.", config)
+                return
 
             try:
                 # The body is complete and decoded: read it as text

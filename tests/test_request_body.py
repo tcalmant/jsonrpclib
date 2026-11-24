@@ -25,7 +25,7 @@ from jsonrpclib.SimpleJSONRPCServer import (
 )
 
 # Tests utilities
-from tests.utilities import raw_post, response_body
+from tests.utilities import raw_post, response_body, sub_test
 
 # ------------------------------------------------------------------------------
 
@@ -47,6 +47,19 @@ class SmallChunksHandler(SimpleJSONRPCRequestHandler):
     """
 
     max_chunk_size = 8
+
+    def log_request(self, code="-", size="-"):
+        """
+        Silences the request logs
+        """
+
+
+class LimitedHandler(SimpleJSONRPCRequestHandler):
+    """
+    Accepts requests of at most 1 KiB
+    """
+
+    max_request_size = 1024
 
     def log_request(self, code="-", size="-"):
         """
@@ -203,6 +216,18 @@ class RequestBodyTests(unittest.TestCase):
 
         answer = json.loads(response_body(raw))
         self.assertEqual(UNICODE_TEXT, answer["result"])
+
+    def test_gzip_size_limit(self):
+        """
+        Tests that a compressed body can't expand beyond the size limit
+        """
+        for size, status in ((100, b"200"), (100 * 1024, b"413")):
+            with sub_test(self, size=size):
+                raw = self.call_echo(
+                    "a" * size, encoding="gzip", handler=LimitedHandler
+                )
+                self.tearDown()
+                self.assertIn(status, raw.split(b"\r\n")[0])
 
 
 if __name__ == "__main__":

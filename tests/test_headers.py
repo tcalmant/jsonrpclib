@@ -466,6 +466,23 @@ class RequestFilterTests(unittest.TestCase):
         headers += "Content-Length: {0}\r\n".format(len(body))
         return raw_post(HOST, port, headers, body).split(b"\r\n")[0]
 
+    def test_module_size_limit(self):
+        """
+        Tests that MAX_REQUEST_SIZE, the documented setting, is used when the
+        handler doesn't override it
+        """
+        import jsonrpclib.SimpleJSONRPCServer as server_module
+
+        self.assertTrue(server_module.MAX_REQUEST_SIZE)
+        port = self.serve()
+        old_limit = server_module.MAX_REQUEST_SIZE
+        server_module.MAX_REQUEST_SIZE = 16
+        try:
+            status = self.post(port, "Content-Type: application/json\r\n")
+        finally:
+            server_module.MAX_REQUEST_SIZE = old_limit
+        self.assertIn(b"413", status)
+
     def test_allowed_hosts(self):
         """
         Tests the check of the Host header, against DNS rebinding
