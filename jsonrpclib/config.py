@@ -77,6 +77,7 @@ class Config(object):
         send_exception_details=False,
         allow_nan=False,
         allow_private_attributes=False,
+        check_response_id=True,
     ):
         """
         Sets up a configuration of JSONRPClib
@@ -115,6 +116,9 @@ class Config(object):
         :param allow_private_attributes: Send and load the attributes of beans
                                          whose name starts with an underscore.
                                          They are internal state, often secret.
+        :param check_response_id: Check that the ID of a response matches the
+                                  one of its request, and match the responses
+                                  of a batch by ID instead of by position.
         """
         # JSON-RPC specification
         self.version = version
@@ -156,6 +160,10 @@ class Config(object):
         # starts with an underscore
         self.allow_private_attributes = allow_private_attributes
 
+        # Set to False to accept responses whatever their ID, by position in
+        # a batch
+        self.check_response_id = check_response_id
+
         # The serialize_method should be a string that references the
         # method on a custom class object which is responsible for
         # returning a tuple of the constructor arguments and a dict of
@@ -191,6 +199,7 @@ class Config(object):
             self.send_exception_details,
             self.allow_nan,
             self.allow_private_attributes,
+            self.check_response_id,
         )
         new_config.classes = self.classes.copy()
         new_config.serialize_handlers = self.serialize_handlers.copy()

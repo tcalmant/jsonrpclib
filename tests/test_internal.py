@@ -516,15 +516,118 @@ class ClientSafetyTests(unittest.TestCase):
         finally:
             listener.close()
 
-    def test_empty_response(self):
+    def test_response_id_checked(self):
         """
-        Tests that a call answered by nothing raises a ProtocolError
+        Tests that a response to another request is refused, unless the check
+        is disabled
         """
+        unchecked = jsonrpclib.config.Config(check_response_id=False)
+        for response_id, error, accepted in (
+            ("other", None, False),
+            (None, None, False),
+            (None, {"code": -32700, "message": "Parse error"}, True),
+        ):
+            for config in (jsonrpclib.config.DEFAULT, unchecked):
+                response = {"jsonrpc": "2.0", "id": response_id}
+                if error:
+                    response["error"] = error
+                else:
+                    response["result"] = 42
+
+                client = jsonrpclib.ServerProxy(
+                    "http://localhost:1", config=config
+                )
+                client._run_request = lambda request, notify=False: response
+                checked = config is not unchecked
+                with sub_test(self, id=response_id, checked=checked):
+                    try:
+                        client.ping()
+                    except jsonrpclib.ProtocolError as ex:
+                        error_args = ex.args[0]
+                    else:
+                        error_args = None
+
+                    if accepted or config is unchecked:
+                        # The error of the server (if any) is raised
+                        self.assertEqual(
+                            error and (error["code"], error["message"]),
+                            error_args,
+                        )
+                    else:
+                        self.assertIn("doesn't match", str(error_args))
+
+    def test_batch_matched_by_id(self):
+        """
+        Tests that the responses of a batch are matched by ID, whatever their
+        order
+        """
+
+        def reversed_answers(request, notify=False):
+            requests = json.loads(request)
+            return [
+                {"jsonrpc": "2.0", "id": entry["id"], "result": entry["method"]}
+                for entry in reversed(requests)
+                if "id" in entry
+            ]
+
         client = jsonrpclib.ServerProxy("http://localhost:1")
+        client._run_request = reversed_answers
+        batch = jsonrpclib.MultiCall(client)
+        batch.getnewaddress()
+        batch._notify.log()
+        batch.getbalance()
+        self.assertEqual(["getnewaddress", "getbalance"], list(batch()))
+
+        # An unknown ID is refused
+        client._run_request = lambda request, notify=False: [
+            {"jsonrpc": "2.0", "id": "forged", "result": 1}
+        ]
+        batch = jsonrpclib.MultiCall(client)
+        batch.getbalance()
+        self.assertRaises(jsonrpclib.ProtocolError, batch)
+
+        # Two responses with the same ID
+        client._run_request = lambda request, notify=False: [
+            {"jsonrpc": "2.0", "id": entry["id"], "result": 1}
+            for entry in json.loads(request) * 2
+        ]
+        batch = jsonrpclib.MultiCall(client)
+        batch.getbalance()
+        self.assertRaises(jsonrpclib.ProtocolError, batch)
+
+        # No response: refused, unless the batch only held notifications (or
+        # for a single call)
         for answer in (None, [], {}):
             client._run_request = lambda request, notify=False: answer
-            with sub_test(self, answer=answer):
-                self.assertRaises(jsonrpclib.ProtocolError, client.getbalance)
+            self.assertRaises(jsonrpclib.ProtocolError, client.getbalance)
+            batch = jsonrpclib.MultiCall(client)
+            batch.getbalance()
+            self.assertRaises(jsonrpclib.ProtocolError, batch)
+            batch = jsonrpclib.MultiCall(client)
+            batch._notify.log()
+            self.assertEqual([], list(batch()))
+
+        # A single error answers the whole batch (batch refused)
+        client._run_request = lambda request, notify=False: {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "Batch too large."},
+        }
+        batch = jsonrpclib.MultiCall(client)
+        batch.getbalance()
+        self.assertRaises(jsonrpclib.ProtocolError, batch)
+
+        # The check follows the configuration of the proxy
+        unchecked = jsonrpclib.ServerProxy(
+            "http://localhost:1",
+            config=jsonrpclib.config.Config(check_response_id=False),
+        )
+        unchecked._run_request = lambda request, notify=False: [
+            {"jsonrpc": "2.0", "id": "forged", "result": 1}
+        ]
+        batch = jsonrpclib.MultiCall(unchecked)
+        batch.getbalance()
+        self.assertEqual([1], list(batch()))
 
     def test_error_body_not_read(self):
         """

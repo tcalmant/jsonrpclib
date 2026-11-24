@@ -296,8 +296,10 @@ class TestCompatibility(unittest.TestCase):
 
             def do_POST(self):
                 parsed = urlparse(self.path)
+                length = int(self.headers.get("content-length"))
+                request = json.loads(self.rfile.read(length).decode("utf8"))
                 result = {
-                    "id": 0,
+                    "id": request["id"],
                     "error": None,
                     "result": {
                         "path": parsed.path,

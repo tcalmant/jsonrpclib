@@ -809,6 +809,10 @@ class ServerProxy(XMLServerProxy):
         :param rpcid: ID of the remote call
         :return: The parsed result of the call
         """
+        if rpcid is None:
+            # Known ID, to check the one of the response
+            rpcid = str(uuid.uuid4())
+
         request = dumps(
             params,
             methodname,
@@ -821,6 +825,8 @@ class ServerProxy(XMLServerProxy):
         if not response:
             # Only a notification goes unanswered
             raise ProtocolError("Empty response to a call.")
+        if self._config.check_response_id:
+            _check_response_id(response, rpcid)
         check_for_errors(response)
         return response["result"]
 
@@ -1147,6 +1153,36 @@ class MultiCallIterator(object):
         return len(self.results)
 
 
+def _batch_responses(server, responses, rpcids):
+    """
+    Checks the responses to a batch and orders them like its requests
+
+    :param server: The proxy which sent the batch
+    :param responses: The parsed response
+    :param rpcids: The IDs of the requests, None for the notifications
+    :return: The list of responses
+    :raise ProtocolError: A single error answered the whole batch, or a
+                          response doesn't match a request
+    """
+    if not responses:
+        # Expected for a batch of notifications only: checked below
+        responses = []
+
+    if not isinstance(responses, utils.ListType):
+        # A single error answers the whole batch (batch refused, unreadable)
+        check_for_errors(responses)
+        raise ProtocolError("Batch response is not a list.")
+
+    # The responses come from the server: the configuration of the proxy
+    # tells whether to check them
+    config = getattr(server, "_config", jsonrpclib.config.DEFAULT)
+    if config.check_response_id:
+        responses = _match_batch_responses(
+            responses, [rpcid for rpcid in rpcids if rpcid is not None]
+        )
+    return responses
+
+
 class MultiCall(object):
     """
     server -> a object used to boxcar method calls, where server should be a
@@ -1184,14 +1220,21 @@ class MultiCall(object):
         if len(self._job_list) < 1:
             # Should we alert? This /is/ pretty obvious.
             return
+        # Known IDs, to match the responses
+        rpcids = [
+            None if job.notify else str(uuid.uuid4()) for job in self._job_list
+        ]
         request_body = "[ {0} ]".format(
-            ",".join(job.request() for job in self._job_list)
+            ",".join(
+                job.request(rpcid=rpcid)
+                for job, rpcid in zip(self._job_list, rpcids)
+            )
         )
         responses = self._server._run_request(request_body)
         del self._job_list[:]
-        if not responses:
-            responses = []
-        return MultiCallIterator(responses)
+        return MultiCallIterator(
+            _batch_responses(self._server, responses, rpcids)
+        )
 
     @property
     def _notify(self):
@@ -1570,6 +1613,70 @@ def loads(data, config=jsonrpclib.config.DEFAULT):
 
 
 # ------------------------------------------------------------------------------
+
+
+def _check_response_id(response, rpcid):
+    """
+    Checks that a response answers the request with the given ID. A null ID is
+    accepted for an error, as the server can't always read the request ID.
+
+    :param response: A response dictionary
+    :param rpcid: The ID of the request
+    :raise ProtocolError: The response answers another request
+    """
+    if not isinstance(response, utils.DictType):
+        # Left to check_for_errors()
+        return
+
+    response_id = response.get("id")
+    if response_id != rpcid and (
+        response_id is not None or not response.get("error")
+    ):
+        raise ProtocolError(
+            "Response ID {0!r} doesn't match the request ID {1!r}".format(
+                response_id, rpcid
+            )
+        )
+
+
+def _match_batch_responses(responses, rpcids):
+    """
+    Orders the responses of a batch like its requests: the server can send
+    them in any order (JSON-RPC 2.0, section 6)
+
+    :param responses: The list of response dictionaries
+    :param rpcids: The IDs of the requests, in order (notifications excluded)
+    :return: The responses, in the order of the requests
+    :raise ProtocolError: A response is missing or answers an unknown request
+    """
+    by_id = {}
+    anonymous = []
+    for response in responses:
+        if not isinstance(response, utils.DictType):
+            raise ProtocolError("Batch response entry is not a dict.")
+
+        response_id = response.get("id")
+        if response_id is None and response.get("error"):
+            # Error about a request the server couldn't identify
+            anonymous.append(response)
+        elif response_id in rpcids and response_id not in by_id:
+            by_id[response_id] = response
+        else:
+            raise ProtocolError(
+                "Unexpected response ID in batch: {0!r}".format(response_id)
+            )
+
+    ordered = []
+    for rpcid in rpcids:
+        if rpcid in by_id:
+            ordered.append(by_id[rpcid])
+        elif anonymous:
+            ordered.append(anonymous.pop(0))
+        else:
+            raise ProtocolError(
+                "No response for request ID {0!r}".format(rpcid)
+            )
+    return ordered
 
 
 def check_for_errors(result):
