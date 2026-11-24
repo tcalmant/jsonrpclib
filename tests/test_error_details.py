@@ -23,6 +23,11 @@ import socket
 import threading
 import unittest
 
+try:
+    import xmlrpc.server as xmlrpcserver
+except ImportError:
+    import SimpleXMLRPCServer as xmlrpcserver  # type: ignore
+
 # JSON-RPC library
 import jsonrpclib.config
 from jsonrpclib import Fault, ProtocolError, ServerProxy
@@ -308,6 +313,68 @@ class ErrorDetailsTests(unittest.TestCase):
                     self.assertEqual(details, detail in error["message"])
         finally:
             jsonclass_logger.removeHandler(self.log_handler)
+
+    def test_multicall_errors_not_sent(self):
+        """
+        Tests that an exception escaping _dispatch in a system.multicall is
+        answered as in a direct call, not quoted as the standard library does,
+        and that each failing call is a fault dictionary, as in XML-RPC
+        """
+
+        class Leaky(object):
+            def _dispatch(self, method, params):
+                if method == "fault":
+                    # Raised on purpose: still given as is
+                    raise xmlrpcserver.Fault(42, "wanted")
+                boom()
+
+        calls = [
+            {"methodName": "any", "params": []},
+            {"methodName": "fault", "params": []},
+            {"methodName": "add", "params": [1]},
+            {"methodName": "add", "params": [1, 2]},
+        ]
+        for use_jsonclass in (True, False):
+            with sub_test(self, use_jsonclass=use_jsonclass):
+                config = jsonrpclib.config.Config(use_jsonclass=use_jsonclass)
+                dispatcher = SimpleJSONRPCDispatcher(config=config)
+                dispatcher.register_instance(Leaky())
+                dispatcher.register_function(lambda x, y: x + y, "add")
+                dispatcher.register_multicall_functions()
+                request = {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "system.multicall",
+                    "params": [calls],
+                }
+                response = dispatcher._marshaled_dispatch(json.dumps(request))
+                self.assertNotIn(SECRET, response)
+                leaked, wanted, invalid, added = json.loads(response)["result"]
+                self.assertEqual(
+                    ["faultCode", "faultString"], sorted(leaked.keys())
+                )
+                self.assertEqual(-32603, leaked["faultCode"])
+                self.assertIsNotNone(REF_PATTERN.search(leaked["faultString"]))
+                self.assertIn(SECRET, self.log_handler.get_text())
+                self.assertEqual(
+                    {"faultCode": 42, "faultString": "wanted"}, wanted
+                )
+                self.assertEqual(
+                    ["faultCode", "faultString"], sorted(invalid.keys())
+                )
+                self.assertEqual(-32602, invalid["faultCode"])
+                self.assertEqual([3], added)
+
+                # A client with the same configuration loads the response
+                client = self.make_client(config)
+                self.server.register_multicall_functions()
+                results = client.system.multicall(calls[2:])
+                self.assertEqual(-32602, results[0]["faultCode"])
+                self.assertEqual([3], results[1])
+                self.server.shutdown()
+                self.server.server_close()
+                self.thread.join(5)
+                self.server = None
 
     def test_peer_strings_escaped_in_logs(self):
         """

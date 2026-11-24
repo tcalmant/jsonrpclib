@@ -516,13 +516,44 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
         Calls the methods of the list, bounded as a batch (see
         SimpleXMLRPCDispatcher.system_multicall)
         """
+        config = self.json_config
         if MAX_BATCH_SIZE and len(call_list) > MAX_BATCH_SIZE:
             return Fault(
                 -32600,
                 "Multicall of more than {0} calls.".format(MAX_BATCH_SIZE),
-                config=self.json_config,
+                config=config,
             )
-        return SimpleXMLRPCDispatcher.system_multicall(self, call_list)
+
+        # Not the one of SimpleXMLRPCDispatcher: it quotes the text of any
+        # exception to the peer, which may describe the server
+        results = []
+        for call in call_list:
+            method = call["methodName"]
+            params = call["params"]
+            try:
+                result = self._dispatch(method, params)
+            except xmlrpcserver.Fault as fault:
+                # Raised on purpose by the _dispatch of an instance (a function
+                # gets it caught by _dispatch): given as is, as in 1.2
+                result = fault
+            except Exception:
+                result = _server_error_fault(
+                    config,
+                    "calling method {0!r}".format(_echoed_request(method)),
+                )
+
+            if isinstance(result, (Fault, xmlrpcserver.Fault)):
+                # A failing call is a fault dictionary, as in XML-RPC: a
+                # Fault object can't be loaded by the client
+                results.append(
+                    {
+                        "faultCode": result.faultCode,
+                        "faultString": result.faultString,
+                    }
+                )
+            else:
+                results.append([result])
+        return results
 
     def _dispatch(self, method, params, config=None):
         """
