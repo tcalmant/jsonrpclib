@@ -497,7 +497,15 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
                 else:
                     return func(**params)
             except TypeError as ex:
-                # Maybe the parameters are wrong. Bounded: the name of an
+                if sys.exc_info()[2].tb_next is not None:
+                    # Raised inside the method, not by the binding of the
+                    # arguments: an internal detail
+                    return _server_error_fault(
+                        config,
+                        "calling method {0!r}".format(_echoed_request(method)),
+                    )
+
+                # The parameters are wrong. Bounded: the name of an
                 # unexpected parameter is chosen by the peer
                 message = _echoed_request(str(ex))
                 # repr(): the message may hold control characters

@@ -132,6 +132,7 @@ class ErrorDetailsTests(unittest.TestCase):
         )
         self.server.register_function(boom)
         self.server.register_function(lambda x, y: x + y, "add")
+        self.server.register_function(lambda x: x + 1, "concat")
 
         self.thread = threading.Thread(target=self.server.serve_forever)
         self.thread.daemon = True
@@ -216,6 +217,18 @@ class ErrorDetailsTests(unittest.TestCase):
         code, message = self.call_error(client.add, 1, 2, 3)
         self.assertEqual(-32602, code)
         self.assertIn("Invalid parameters", message)
+
+    def test_internal_type_error_not_sent(self):
+        """
+        Tests that a TypeError raised inside a method is a server error, not an
+        invalid call: its message is an internal detail
+        """
+        client = self.make_client()
+        code, message = self.call_error(client.concat, "a")
+        self.assertEqual(-32603, code)
+        self.assertIsNotNone(REF_PATTERN.search(message))
+        self.assertNotIn("concatenate", message)
+        self.assertIn("TypeError", self.log_handler.get_text())
 
     def test_peer_strings_escaped_in_logs(self):
         """
