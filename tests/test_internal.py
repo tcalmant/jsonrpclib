@@ -8,6 +8,7 @@ talk to each other properly.
 """
 
 # Standard library
+import decimal
 import json
 import unittest
 
@@ -15,7 +16,7 @@ import unittest
 import jsonrpclib
 
 # Tests utilities
-from tests.utilities import UtilityServer
+from tests.utilities import UtilityServer, sub_test
 
 # ------------------------------------------------------------------------------
 
@@ -215,6 +216,77 @@ class InternalTests(unittest.TestCase):
             self.assertNotIn("S3cr", str(ex))
         else:
             self.fail("Invalid URI accepted")
+
+    def test_non_finite_numbers(self):
+        """
+        Tests that NaN and Infinity are refused, in both directions, unless
+        explicitly allowed
+        """
+        allow = jsonrpclib.config.Config(allow_nan=True)
+        stdlib = type(jsonrpclib.jsonlib.get_handler()) is (
+            jsonrpclib.jsonlib.JsonHandler
+        )
+        for literal in ("NaN", "Infinity", "-Infinity"):
+            data = '{{"jsonrpc": "2.0", "id": 1, "result": [1, {0}]}}'.format(
+                literal
+            )
+            value = float(literal.lower().replace("infinity", "inf"))
+            with sub_test(self, literal=literal):
+                self.assertRaises(ValueError, jsonrpclib.loads, data)
+                self.assertRaises(
+                    ValueError, jsonrpclib.dumps, [value], "method"
+                )
+                # Also in the data of an error
+                fault = jsonrpclib.Fault(-1, "error", data=[value])
+                self.assertRaises(ValueError, jsonrpclib.dumps, fault, rpcid=1)
+
+                # Explicitly allowed (when the JSON library parses them, as
+                # the standard one does)
+                try:
+                    result = jsonrpclib.loads(data, allow)
+                except ValueError:
+                    if stdlib:
+                        raise
+                else:
+                    self.assertEqual(2, len(result["result"]))
+                try:
+                    dumped = jsonrpclib.dumps([value], "method", config=allow)
+                except (ValueError, OverflowError):
+                    # Refused by the JSON library itself (simplejson, or
+                    # ujson on Python 2)
+                    if stdlib:
+                        raise
+                else:
+                    if stdlib:
+                        # Other libraries write their own literal (ujson: Inf)
+                        self.assertIn(literal, dumped)
+
+        # A cycle is visited once, then reported by the JSON library, instead
+        # of making the check loop forever
+        cycle = []
+        cycle.append(cycle)
+        plain = jsonrpclib.config.Config(use_jsonclass=False)
+
+        # Non-finite Decimal values are refused without class translation
+        # too, whatever the JSON library, with the ones no float can hold
+        for value in ("NaN", "Infinity", "1E+400"):
+            with sub_test(self, decimal=value):
+                self.assertRaises(
+                    ValueError,
+                    jsonrpclib.dumps,
+                    [decimal.Decimal(value)],
+                    "m",
+                    config=plain,
+                )
+
+        # The type of the error depends on the JSON library
+        self.assertRaises(
+            Exception,
+            jsonrpclib.dumps,
+            [cycle],
+            "m",
+            config=plain,
+        )
 
 
 # ------------------------------------------------------------------------------

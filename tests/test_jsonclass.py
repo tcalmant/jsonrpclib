@@ -36,6 +36,9 @@ except ImportError:
 import jsonrpclib.config
 from jsonrpclib.jsonclass import TranslationError, dump, load
 
+# Tests utilities
+from tests.utilities import sub_test
+
 # ------------------------------------------------------------------------------
 
 
@@ -439,6 +442,54 @@ class SerializationTests(unittest.TestCase):
 
                 self.assertIsInstance(result, Decimal)
                 self.assertEqual(result, d_dec)
+
+    def test_decimal_refused_values(self):
+        """
+        Tests that the Decimal values which bypass a check (NaN, Infinity) or
+        are costly to convert (huge exponent) are refused
+        """
+        if Decimal is None:
+            self.skipTest("decimal package not available.")
+
+        allow_nan = jsonrpclib.config.Config(allow_nan=True)
+        for value, allowed_with_nan in (
+            ("NaN", True),
+            ("sNaN", True),
+            ("Infinity", True),
+            ("-Infinity", True),
+            ("1e1000000", False),
+            ("1e-1000000", False),
+        ):
+            payload = {"__jsonclass__": ["decimal.Decimal", [value]]}
+            with sub_test(self, value=value):
+                self.assertRaises(TranslationError, load, payload)
+                if allowed_with_nan:
+                    self.assertFalse(
+                        load(payload, config=allow_nan).is_finite()
+                    )
+                    self.assertRaises(ValueError, dump, Decimal(value))
+                    dump(Decimal(value), config=allow_nan)
+                else:
+                    self.assertRaises(
+                        TranslationError, load, payload, config=allow_nan
+                    )
+
+        # Nor through the attributes set after the construction, which the C
+        # implementation refuses but not the Python one (Python 2.7)
+        private = jsonrpclib.config.Config()
+        for attributes in (
+            {"_exp": 100000000},
+            {"_exp": "n", "_is_special": True},
+        ):
+            payload = {"__jsonclass__": ["decimal.Decimal", ["1"]]}
+            payload.update(attributes)
+            with sub_test(self, attributes=attributes):
+                self.assertRaises(
+                    (TranslationError, AttributeError),
+                    load,
+                    payload,
+                    config=private,
+                )
 
     def test_load_unknown_module(self):
         """

@@ -289,6 +289,23 @@ class RequestLimitsTests(unittest.TestCase):
         response = SimpleJSONRPCDispatcher()._unmarshaled_dispatch({"x": deep})
         self.assertEqual(-32600, response["error"]["code"])
 
+    def test_non_finite_numbers(self):
+        """
+        Tests that NaN and Infinity never reach a method
+        """
+        called = []
+        dispatcher = SimpleJSONRPCDispatcher()
+        dispatcher.register_function(called.append, "send")
+        for literal in ("NaN", "Infinity", "-Infinity"):
+            request = (
+                '{{"jsonrpc": "2.0", "id": 1, "method": "send", '
+                '"params": [{0}]}}'.format(literal)
+            )
+            with sub_test(self, literal=literal):
+                response = json.loads(dispatcher._marshaled_dispatch(request))
+                self.assertEqual(-32700, response["error"]["code"])
+        self.assertFalse(called)
+
     def test_unencodable_result(self):
         """
         Tests that a result which can't be encoded gives a server error for

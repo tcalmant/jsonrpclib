@@ -60,6 +60,7 @@ See https://github.com/tcalmant/jsonrpclib for more info.
 # Standard library
 import contextlib
 import logging
+import math
 import os
 import socket
 import uuid
@@ -159,6 +160,40 @@ class AppError(ProtocolError):
         """
         # Don't know why the pylint error shows up
         return self.args[0][2]  # pylint: disable=unsubscriptable-object
+
+
+def _check_finite(obj):
+    """
+    Refuses the non-finite numbers (NaN, Infinity) found in a parsed or dumped
+    value: they are not JSON, and any comparison-based check lets them through
+
+    :param obj: A value made of dictionaries, lists and primitive types
+    :raise ValueError: A non-finite number was found
+    """
+    # Iterative, not to depend on the recursion limit; containers are visited
+    # once, so that a cycle is left to the JSON library to report
+    pending = [obj]
+    seen = set()
+    while pending:
+        value = pending.pop()
+        if isinstance(value, float):
+            if math.isinf(value) or math.isnan(value):
+                raise ValueError("Non-finite number: {0!r}".format(value))
+        elif utils.is_decimal(value):
+            # Written as a float by some JSON libraries (ujson) when
+            # jsonclass is disabled: Infinity for the ones it can't hold
+            if not value.is_finite() or math.isinf(float(value)):
+                raise ValueError("Non-finite Decimal")
+        elif isinstance(
+            value, (utils.DictType, utils.ListType, utils.TupleType)
+        ):
+            if id(value) in seen:
+                continue
+            seen.add(id(value))
+            if isinstance(value, utils.DictType):
+                pending.extend(value.values())
+            else:
+                pending.extend(value)
 
 
 class TransportError(ProtocolError):
@@ -1304,6 +1339,8 @@ def dump(
 
     if isinstance(params, Fault):
         # Prepare an error dictionary
+        if not config.allow_nan:
+            _check_finite(params.data)
         # pylint: disable=E1103
         return payload.error(params.faultCode, params.faultString, params.data)
 
@@ -1316,6 +1353,10 @@ def dump(
     if config.use_jsonclass:
         # Use jsonclass to convert the parameters
         params = jsonclass.dump(params, config=config)
+
+    if not config.allow_nan:
+        # Not all JSON libraries refuse them
+        _check_finite(params)
 
     if is_response:
         # Prepare a response dictionary
@@ -1400,6 +1441,9 @@ def loads(data, config=jsonrpclib.config.DEFAULT):
 
     # Parse the JSON dictionary
     result = jloads(data)
+    if not config.allow_nan:
+        # Not all JSON libraries refuse them
+        _check_finite(result)
 
     # Load the beans
     return load(result, config)

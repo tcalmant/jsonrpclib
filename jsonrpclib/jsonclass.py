@@ -60,6 +60,11 @@ _logger = logging.getLogger(__name__)
 # Maximum number of characters of a class name quoted in an error message
 MAX_QUOTED_NAME_SIZE = 128
 
+# Maximum absolute value of the (adjusted) exponent of a loaded Decimal: the
+# conversion of 1e1000000 to an integer takes seconds (None means unlimited).
+# Same as the default limit of digits of integers since Python 3.11
+MAX_DECIMAL_EXPONENT = 4300
+
 # Classes which are always accepted by load(), whatever the registry and the
 # allow_dynamic_classes flag contain: harmless standard value types which dump()
 # handles specially and which load() must therefore be able to rebuild.
@@ -93,6 +98,27 @@ def _quoted(name):
     :return: The representation of the beginning of the name
     """
     return repr(name[:MAX_QUOTED_NAME_SIZE])
+
+
+def _check_decimal(value, config):
+    """
+    Refuses the Decimal values which can bypass a check (NaN, Infinity) or are
+    costly to convert (huge exponent)
+
+    :param value: A Decimal
+    :param config: A JSONRPClib Config instance
+    :raise ValueError: The value is refused
+    """
+    if not config.allow_nan and not value.is_finite():
+        # Not the value itself: a NaN can carry any number of digits
+        raise ValueError("Non-finite Decimal")
+
+    if (
+        MAX_DECIMAL_EXPONENT is not None
+        and value.is_finite()
+        and abs(value.adjusted()) > MAX_DECIMAL_EXPONENT
+    ):
+        raise ValueError("Decimal exponent out of bounds")
 
 
 def _slots_finder(clazz, fields_set):
@@ -212,6 +238,8 @@ def dump(
         return_obj.update(attrs)
     elif utils.is_decimal(obj):
         # Add parameter for Decimal that works with JSON
+        if not config.allow_nan and not obj.is_finite():
+            raise ValueError("Non-finite Decimal: {0}".format(obj))
         return_obj["__jsonclass__"].append([str(obj)])
     elif utils.is_enum(obj):
         # Add parameters for enumerations
@@ -419,5 +447,13 @@ def load(obj, classes=None, config=jsonrpclib.config.DEFAULT):
 
     # Restore the class information for further usage
     obj["__jsonclass__"] = raw_jsonclass
+
+    if utils.is_decimal(new_obj):
+        # Once the attributes are set: the Decimal of Python 2.7 lets them
+        # change its value
+        try:
+            _check_decimal(new_obj, config)
+        except ValueError as ex:
+            raise TranslationError(str(ex))
 
     return new_obj
