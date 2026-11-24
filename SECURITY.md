@@ -10,6 +10,7 @@ seriously and are welcome.
 | Version | Branch | Python | Status |
 | ------- | ------ | ------ | ------ |
 | 1.x     | `main` | 2.7, 3.6+ | Actively maintained: security and bug fixes |
+| 1.2     | `1.2.x` | 2.7, 3.6+ | Security fixes only, for 12 months after the release of 1.3.0 |
 | < 1.0   | —      | 2.7, 3.x  | Unsupported: please upgrade |
 
 The 1.x line deliberately keeps **Python 2.7** working, because instances are
@@ -19,7 +20,7 @@ A future 2.x line will require a modern Python (3.11+). When it exists, 1.x will
 continue to receive security fixes for the deployed-on-2.7 users, and this table
 will be updated with the exact support window.
 
-Only the latest release of a supported line receives fixes. If you are running
+Only the latest release of a supported branch receives fixes. If you are running
 an older patch release, upgrade before reporting an issue.
 
 ## Reporting a vulnerability
@@ -134,9 +135,9 @@ exploitation technique against them is still worth reporting.
   a trusted network or behind an authenticating reverse proxy, and prefer TLS
   (`SafeTransport` / an `ssl`-wrapped server socket)
 - **No concurrency limit on the pooled server.** `PooledJSONRPCServer` handles
-  each connection in a thread pool with no rate limiting. Set
-  `SimpleJSONRPCRequestHandler.max_request_size` to bound request bodies, and do
-  not expose the server to untrusted clients
+  each connection in a thread pool with no rate limiting. Requests are bounded
+  (10 MiB, 30 seconds to arrive) but not their number: do not expose the
+  server to untrusted clients
 
 ## Hardening guidance for deployments
 
@@ -150,8 +151,16 @@ exploitation technique against them is still worth reporting.
   exception messages back to the caller: use it while developing, never on an
   exposed server
 - **Use TLS.** Wrap the server socket with `ssl`, and connect with `https://`
-- **Bound request size.** Subclass `SimpleJSONRPCRequestHandler` and set
-  `max_request_size` (see the README)
+- **Bound request size.** `MAX_REQUEST_SIZE` defaults to 10 MiB: lower it,
+  or set `max_request_size` in a `SimpleJSONRPCRequestHandler` subclass (see
+  the README)
+- **Keep the checks against web pages.** A server listening on `localhost` is
+  reachable from the browser of its user. Keep `allowed_content_types` and
+  `allowed_origins` enabled, and set `allowed_hosts` against DNS rebinding
+- **Bound the client.** Set the `timeout` of `ServerProxy` when the server is
+  not trusted, and keep `max_response_size`
+- **Keep `allow_nan` and `allow_private_attributes` off.** `NaN` passes any
+  comparison-based check, and private attributes hold internal state
 - **Keep servers on trusted networks**, or behind an authenticating proxy
 - **Run as an unprivileged user**, in a container or under a restricted service
   manager

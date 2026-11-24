@@ -32,7 +32,10 @@ server = SimpleJSONRPCServer(
     ('localhost', 8080), bind_and_activate=False)
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain(certfile='server.pem')
-server.socket = context.wrap_socket(server.socket, server_side=True)
+# The handshake is then made by the request handler, within its timeouts:
+# made by accept(), a silent client would block the server
+server.socket = context.wrap_socket(
+    server.socket, server_side=True, do_handshake_on_connect=False)
 server.server_bind()
 server.server_activate()
 
@@ -67,8 +70,8 @@ client = jsonrpclib.ServerProxy('https://localhost:8080', context=context)
 The request handler supports limiting the maximum accepted request body size
 through `MAX_REQUEST_SIZE`.
 
-The default value is `0`, which means **unlimited** and therefore preserves
-the previous behavior.
+The default value is 10 MiB; `0` means **unlimited**. The module value is
+read at each request, unless the request handler overrides it.
 
 To configure a limit for one server, subclass
 `SimpleJSONRPCRequestHandler` and override `max_request_size`:
@@ -89,19 +92,91 @@ server = SimpleJSONRPCServer(
     ('localhost', 8080), requestHandler=LimitedRequestHandler)
 ```
 
-When the limit is exceeded, the server responds with `HTTP 413`
-(`Request Entity Too Large`) before reading the body.
+When the `Content-Length` header exceeds the limit, the server responds with
+`HTTP 413` (`Request Entity Too Large`) before reading the body, then closes
+the connection: a client still sending its body usually sees its connection
+reset instead.
 
-```{note}
-The limit is checked against the `Content-Length` header, so it bounds what is
-read from the socket, **not** what the body expands to: a `gzip`-encoded
-request is measured while still compressed.
-```
+A request compressed with `gzip` (`Content-Encoding: gzip`) is refused with
+`HTTP 415`: no client of this library compresses its requests, and a small
+compressed body can expand up to the limit, which costs the server about 50
+times that size in memory once parsed. Set `accept_gzip_requests = True` in a
+handler subclass to accept them; a body whose decompressed size exceeds the
+limit then gets the `HTTP 413` (`HTTP 400` beyond 20 MiB, where the standard
+library stops decompressing).
+
+A batch, or a `system.multicall`, of more than
+`jsonrpclib.SimpleJSONRPCServer.MAX_BATCH_SIZE` calls (a module constant: 1000
+by default, `0` means unlimited) is refused as a whole with the error -32600.
+A `system.multicall` can't be an entry of a batch nor a call of another
+`system.multicall` (error -32600 for that entry or call): as each level is
+bounded separately, a request could run their product.
 
 Requests are also required to be framed, as their body cannot be read
 otherwise: a request without a `Content-Length` is answered with `HTTP 411`
 (`Length Required`), and one with an unusable value (not a number, or a
 negative one) with `HTTP 400` (`Bad Request`).
+
+## Requests from web pages and idle clients
+
+A web page can make the browser of its visitor send requests to any server it
+can reach, `localhost` included. To refuse them, the request handler answers:
+
+- `HTTP 415` when the `Content-Type` of the request is not in
+  `allowed_content_types` (`application/json`, `application/json-rpc`,
+  `application/jsonrequest`) nor the one of the configuration: a web page can
+  only send those types after a CORS preflight request, which the server
+  refuses;
+- `HTTP 403` when the request has an `Origin` header (browsers send one with
+  every `POST`) which is not in `allowed_origins` (empty by default);
+- `HTTP 403` when `allowed_hosts` is set and the `Host` header is not in it
+  (compared without case), is missing or is given several times, against DNS
+  rebinding. Its values are the `Host` headers as clients send them, port
+  included (`localhost:8080`).
+
+The entries of `allowed_content_types` are lowercase media types, without
+parameters.
+
+The handler also sets a timeout of 30 seconds (`timeout`) on the operations of
+the client socket, so that an idle client can't hold the server, and a
+deadline of 30 seconds (`request_timeout`) to receive the whole request,
+against a client sending it one byte at a time. With `PooledJSONRPCServer`,
+this deadline starts when the connection is accepted: the wait for a free
+thread counts. A connection whose deadline passed in the queue is served only
+if its request is already waiting, with at least the socket timeout, and
+closed otherwise (always, without a socket timeout). The call of the method is
+not limited.
+
+These timeouts don't make the servers resist a flood of connections: each one
+holds a thread while it waits for its request, up to `timeout`. With the 30
+threads and the 30 seconds of a default `PooledJSONRPCServer`, a client
+opening one idle connection per second keeps every thread busy, and a single
+one blocks `SimpleJSONRPCServer`. Expose them to untrusted clients behind a
+proxy which limits the connections per client.
+
+Override these attributes in a subclass of `SimpleJSONRPCRequestHandler`;
+`None` disables a check:
+
+```python
+class LocalRequestHandler(SimpleJSONRPCRequestHandler):
+    allowed_hosts = ("localhost:8080", "127.0.0.1:8080")
+    allowed_origins = ("https://app.example.com",)
+```
+
+Accepting an origin doesn't make the server usable from a web page: the
+server doesn't answer the CORS preflight requests a page sends before a JSON
+`POST`. Put the server behind a web server which handles CORS for that.
+
+`CGIJSONRPCRequestHandler` (Python < 3.15) has none of these HTTP checks: the
+web server in front of it must apply them.
+
+An invalid request is quoted back in its error up to
+`jsonrpclib.SimpleJSONRPCServer.MAX_ECHOED_REQUEST_SIZE` characters (256 by
+default), but not in the logs, as it may hold secrets. The error of a request
+which can't be parsed or translated only gives the type of the exception,
+besides the messages of the class translation: the message of a JSON library
+or of a constructor goes to the logs, unless
+`Config(send_exception_details=True)`.
 
 ## A note on logging
 

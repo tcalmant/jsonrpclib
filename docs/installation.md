@@ -13,6 +13,9 @@ are installed, and looks for the parsers in that order (`orjson`, `ujson`,
 `simplejson`, `cjson`, then the built-in `json`).
 Each candidate is validated with a round-trip before being used, so a parser
 which is installed but broken is skipped.
+`orjson` versions before 3.6.6 (the last one for Python 3.6 is 3.6.1) are
+skipped too, with a warning in the logs: they abort the interpreter on some
+invalid input, which a peer could send.
 Keep in mind that `orjson` is supposed to be the quickest, so for full-on
 optimization you may want to pick it up.
 

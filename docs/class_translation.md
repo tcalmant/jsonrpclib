@@ -130,3 +130,15 @@ config = jsonrpclib.config.Config(allow_dynamic_classes=True)
 Do not set `allow_dynamic_classes` across a trust boundary: it is the
 equivalent of calling `pickle.loads()` on data controlled by the peer.
 ```
+
+The attributes whose name starts with an underscore are internal state: they
+are not sent, unless returned by `_serialize`, and never set when loading
+(even when `_serialize` sent them), unless
+`Config(allow_private_attributes=True)` on the receiving side. A
+`decimal.Decimal` received with an exponent beyond plus or minus
+`jsonclass.MAX_DECIMAL_EXPONENT` (4300, `None` for no limit) is refused when
+loading, as converting it to an integer can take seconds. On the Python
+versions which don't bound the digits of integers themselves (2.7, 3.6, and
+3.7 to 3.10 before their security releases of September 2022), a `Decimal` of
+more than `jsonlib.MAX_DIGITS` digits (4300, `None` for no limit), or built
+from a text longer than that, is refused too.

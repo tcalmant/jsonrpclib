@@ -151,7 +151,10 @@ import ssl
 server = SimpleJSONRPCServer(('localhost', 8080), bind_and_activate=False)
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain(certfile='server.pem')
-server.socket = context.wrap_socket(server.socket, server_side=True)
+# The handshake is then made by the request handler, within its timeouts:
+# made by accept(), a silent client would block the server
+server.socket = context.wrap_socket(
+    server.socket, server_side=True, do_handshake_on_connect=False)
 server.server_bind()
 server.server_activate()
 
@@ -180,12 +183,20 @@ client = jsonrpclib.ServerProxy('https://localhost:8080', context=context)
 ### Maximum request size
 
 The request handler now supports limiting the maximum accepted request body
-size through `MAX_REQUEST_SIZE`.
+size through the module constant
+`jsonrpclib.SimpleJSONRPCServer.MAX_REQUEST_SIZE`.
 
-The default value is `0`, which means **unlimited** and keeps the previous
-behavior.
+The default value is 10 MiB; `0` means **unlimited**. It also applies to
+the decompressed body of a `gzip` request.
 
-To enable a limit for a specific server, subclass
+The handler also refuses the requests a web page can send (`Content-Type`
+other than JSON, `Origin` header), has a socket timeout of 30 seconds and
+must receive the whole request within 30 seconds: see
+`allowed_content_types`, `allowed_origins`, `allowed_hosts`, `timeout` and
+`request_timeout` in the server documentation. Batches are bounded by
+`MAX_BATCH_SIZE` (1000 calls).
+
+To change the limit for a specific server, subclass
 `SimpleJSONRPCRequestHandler` and override `max_request_size`:
 
 ```python
@@ -208,12 +219,11 @@ server = SimpleJSONRPCServer(
 When the limit is exceeded, the server responds with `HTTP 413`
 (`Request Entity Too Large`) before reading the body.
 
-The limit is checked against the `Content-Length` header, so it bounds what is
-read from the socket, **not** what the body expands to: a `gzip`-encoded
-request is measured while still compressed. Requests are also required to be
-framed: a request without a `Content-Length` is answered with `HTTP 411`
-(`Length Required`), and one with an unusable value with `HTTP 400`
-(`Bad Request`), since their body cannot be read.
+The limit is checked against the `Content-Length` header, before reading the
+body, then against the decompressed body of a `gzip`-encoded request.
+Requests are also required to be framed: a request without a `Content-Length`
+is answered with `HTTP 411` (`Length Required`), and one with an unusable
+value with `HTTP 400` (`Bad Request`), since their body cannot be read.
 
 ### Notification Thread Pool
 

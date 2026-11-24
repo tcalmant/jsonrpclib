@@ -1,5 +1,154 @@
 # Release Notes
 
+## 1.2.1
+
+:Release Date: 2026-12-02
+
+### Security
+
+Most of these fixes change a default behaviour: each entry names the setting,
+if any, which restores the previous one.
+
+- **Server: requests from web pages refused.** A web page could make a browser
+  call a server it reaches (often on `localhost`) with a `text/plain` request,
+  or read the answers after a DNS rebinding. The request handler now answers
+  `HTTP 415` to a `Content-Type` other than `application/json`,
+  `application/json-rpc`, `application/jsonrequest` or the configured one, and
+  `HTTP 403` to a request with an `Origin` header. The new `allowed_hosts`
+  (default `None`, no check) lists the accepted `Host` headers, compared
+  without case; a request with no or several `Host` headers is then refused.
+  Adjust them with the `allowed_content_types`, `allowed_origins` and
+  `allowed_hosts` attributes of a handler subclass (`None` disables a check;
+  a single string is one value).
+- **Server: timeouts.** A silent or slow client blocked `SimpleJSONRPCServer`
+  forever. The handler now has a socket timeout of 30 seconds (`timeout`) and
+  the whole request must arrive within 30 seconds (`request_timeout`), `None`
+  disabling either; with `PooledJSONRPCServer`, the wait for a free thread
+  counts: a connection whose deadline passed in the queue is served only if
+  its request is already waiting, with at least the socket timeout, and
+  closed otherwise (with a warning in the logs). The call itself is not
+  limited. These timeouts don't make the servers resist a flood of idle
+  connections, each one holding a thread up to `timeout`: see the
+  documentation of the server. The TLS snippet of the documentation now
+  leaves the handshake to the handler (`do_handshake_on_connect=False`).
+- **Server: size limits.** The module constant
+  `jsonrpclib.SimpleJSONRPCServer.MAX_REQUEST_SIZE` defaults to 10 MiB, is
+  read at each request (`max_request_size` of a handler subclass, `0` for
+  unlimited). A
+  client still sending a larger body usually sees its connection reset
+  rather than the `HTTP 413`. A batch, or a `system.multicall`, of more than
+  `jsonrpclib.SimpleJSONRPCServer.MAX_BATCH_SIZE` calls (a module constant:
+  1000, `0` for unlimited) is refused with `-32600`, as is a
+  `system.multicall` in a batch or in another `system.multicall`: a request
+  of 10 MiB could run 270 000 calls.
+- **Server: compressed requests refused.** A `gzip` request of 10 KB could
+  expand to 10 MiB, about 500 MiB of memory once parsed. The handler now
+  answers `HTTP 415` to a `Content-Encoding: gzip` request: no client of this
+  library sends one. `accept_gzip_requests = True` in a handler subclass
+  accepts them, their decompressed body bounded by the size limit.
+- **NaN and Infinity refused.** They are not JSON and pass any
+  comparison-based check. They are refused when loading (`-32700` on the
+  server) and when dumping (`ValueError`), as are the non-finite `Decimal`
+  values (and, without class translation, those no float can hold).
+  `Config(allow_nan=True)` accepts them, as far as the JSON library does, and
+  skips their check, which makes `dumps` and `loads` up to about 4 times
+  slower on large messages. A `Decimal` received with an exponent beyond plus
+  or minus `jsonclass.MAX_DECIMAL_EXPONENT` (4300, `None` for unlimited) is
+  refused when loading.
+- **Big numbers on older Python versions.** Python 2.7, 3.6, and 3.7 to 3.10
+  before their security releases of September 2022, don't bound the digits of
+  integers, whose conversion is quadratic: one integer of a million digits
+  cost about 4 seconds of CPU. On these versions only, an integer (with the
+  standard `json` library or `simplejson`) or a `Decimal` of more than
+  `jsonlib.MAX_DIGITS` digits (4300, as Python does since, `None` for
+  unlimited), or built from a longer text, is refused when loading.
+- **Client: response limits.** A response larger than 64 MiB, before or after
+  `gzip` decompression, raises a `ProtocolError` (`max_response_size`
+  argument of `ServerProxy` or `jsonrpc.MAX_RESPONSE_SIZE`, `0` for
+  unlimited). Once decompressed, a `gzip` response is also refused beyond
+  10 MiB (`jsonrpc.MAX_DECOMPRESSED_RESPONSE_SIZE` or the
+  `max_decompressed_response_size` attribute of the transport, `0` for
+  unlimited): a 65 KB body could cost the client about 4 GB. The body of an
+  HTTP error is no longer read. The new `timeout` argument of `ServerProxy`
+  defaults to `None`: the default socket timeout (none, unless
+  `socket.setdefaulttimeout()` was called). An empty response to a call
+  raises a `ProtocolError`.
+- **Client: response IDs checked.** A response whose ID doesn't match its
+  request raises a `ProtocolError`, and the responses of a `MultiCall` are
+  matched by ID, not by position; an empty response to a `MultiCall` of calls
+  is refused. An error with a `null` ID, sent by a server which could not
+  read the request, is accepted. `Config(check_response_id=False)` restores
+  the previous behaviour.
+- **Private attributes.** `jsonclass` no longer sends (unless `_serialize`
+  returns them) nor sets the attributes whose name starts with an underscore
+  (`__dict__` included).
+  `Config(allow_private_attributes=True)` restores the previous behaviour.
+- **Server secrets.** The message of an exception raised by the constructor
+  of a registered class is logged, no longer quoted to the peer (it gets the
+  type of the exception, or `Error instantiating <class>` for a
+  `TypeError`); so is the message of the JSON library for a syntax error.
+  `Config(send_exception_details=True)` quotes them again. An invalid request
+  is no longer quoted in the logs (its error still quotes it to the peer): it
+  may hold a password. A `TypeError` raised inside a method, a decorated one
+  given wrong arguments included, is a server error (`-32603`) detailed in
+  the logs, no longer an invalid-parameters error quoting it: no setting
+  restores the `-32602`, and `Config(send_exception_details=True)` only adds
+  its text. A failing call of a `system.multicall`
+  gets a `faultCode`/`faultString` dictionary with the error of a direct call,
+  no longer the text of its exception nor a `Fault` object (an
+  `xmlrpclib.Fault` raised by the `_dispatch` of an instance is still given
+  as is). The password of a `ServerProxy` URL no longer appears in its
+  representation nor in `TransportError`. A URL whose password holds a raw
+  `/`, `#` or `?` (which must be percent-encoded) is refused with a
+  `ValueError` when the proxy is created, instead of failing at its first
+  call.
+- **Custom `_dispatch` bypass.** An `AttributeError` raised by the `_dispatch`
+  of a registered instance made the server call the method directly,
+  bypassing its allow list. The method is now unknown (`-32601`, the answer
+  the client got).
+- **Robustness.** A request ID which the class translation turned into an
+  object (a `__jsonclass__` dictionary) is refused (`-32600`): it made the
+  whole response fail after the calls ran. Any other JSON value is accepted,
+  as before. A request nested beyond the stack, or not valid
+  UTF-8, is answered with an error instead of escaping the dispatcher. The
+  names given by the peer are bounded in the error messages, and escaped in
+  the logs.
+- **CGI.** `CGIJSONRPCRequestHandler` (Python < 3.15) has none of these HTTP
+  checks: the web server in front of it must apply them.
+- **orjson before 3.6.6 ignored.** These versions (3.6.1 is the last one
+  for Python 3.6) abort the interpreter on some invalid input: a peer could stop
+  the server. The next JSON library is used instead, with a warning in the
+  logs.
+
+### Changes
+
+- `SimpleJSONRPCRequestHandler.max_request_size` is now `None` by default:
+  `MAX_REQUEST_SIZE` applies.
+- With `verbose`, `ServerProxy` no longer prints the response bodies: the
+  `jsonrpclib.jsonrpc` logger gets them at the `DEBUG` level.
+
+### Fixed
+
+- A `MultiCall` answered by a single error raises a `ProtocolError`, not a
+  `TypeError`.
+- A broken `gzip` response raises a `ProtocolError`, not an `EOFError` or
+  an `OSError`.
+- A result which can't be encoded (a dictionary with a tuple key, an object
+  unknown to the JSON library) gets a server error (`-32603`) for its call,
+  the others of a batch being answered. The server answered `HTTP 500` after
+  running the calls, and the CGI handler nothing at all.
+- With TLS, a connection cut by `request_timeout` no longer prints a
+  traceback on the standard error.
+- Python 2.7: an unknown method with a non-ASCII name is answered with
+  `-32601`, not an internal error, and an invalid non-ASCII `unicode` request
+  no longer makes a `UnicodeEncodeError` escape the dispatcher.
+- The source distribution holds the Python files of the `tests` folder: its
+  tests failed to import their helpers (see
+  [#81](https://github.com/tcalmant/jsonrpclib/issues/81), fixed by
+  [#82](https://github.com/tcalmant/jsonrpclib/pull/82)).
+  Thanks [@mtelka](https://github.com/mtelka) for reporting it and
+  [@ketpatil77](https://github.com/ketpatil77) for the fix.
+
 ## 1.2
 
 :Release Date: 2026-08-11

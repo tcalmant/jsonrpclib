@@ -163,8 +163,8 @@ reproducible.
 5. **Tag and push.** Tags are annotated and signed:
 
    ```bash
-   git tag -s X.Y.Z -m "vX.Y.Z"
-   git push origin X.Y.Z
+   git tag -s vX.Y.Z -m "vX.Y.Z"
+   git push origin vX.Y.Z
    ```
 
-   The publication (build, upload to PyPI, GitHub release) then runs from CI see `.github/workflows/`.
+   The publication (build, upload to PyPI, GitHub release) then runs from CI: see `.github/workflows/`.
