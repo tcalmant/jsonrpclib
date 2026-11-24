@@ -349,7 +349,10 @@ class HeadersTests(unittest.TestCase):
         """
         for length in ("abc", "-5", ""):
             response = raw_post(
-                HOST, self.port, "Content-Length: {0}\r\n".format(length)
+                HOST,
+                self.port,
+                "Content-Type: application/json-rpc\r\n"
+                "Content-Length: {0}\r\n".format(length),
             )
             self.assertIn(
                 b"400",
@@ -434,7 +437,7 @@ class QuietHandler(SimpleJSONRPCRequestHandler):
 
 class RequestFilterTests(unittest.TestCase):
     """
-    Checks the requests refused before being read
+    Checks the requests refused before being read: from web pages, too large
     """
 
     def serve(self, handler=QuietHandler):
@@ -465,6 +468,61 @@ class RequestFilterTests(unittest.TestCase):
         """
         headers += "Content-Length: {0}\r\n".format(len(body))
         return raw_post(HOST, port, headers, body).split(b"\r\n")[0]
+
+    def test_browser_requests(self):
+        """
+        Tests that the requests a web page can send without a CORS preflight
+        are refused
+        """
+        port = self.serve()
+        for headers, status in (
+            ("", b"415"),
+            ("Content-Type: text/plain\r\n", b"415"),
+            ("Content-Type: application/x-www-form-urlencoded\r\n", b"415"),
+            ("Content-Type: multipart/form-data\r\n", b"415"),
+            (
+                "Content-Type: application/json\r\n"
+                "Origin: http://evil.example\r\n",
+                b"403",
+            ),
+            ("Content-Type: application/json\r\nOrigin: null\r\n", b"403"),
+            ("Content-Type: application/json\r\n", b"200"),
+            ("Content-Type: application/json-rpc; charset=utf-8\r\n", b"200"),
+            ("Content-Type: Application/JSONRequest\r\n", b"200"),
+        ):
+            with sub_test(self, headers=headers):
+                self.assertIn(status, self.post(port, headers))
+
+    def test_browser_checks_disabled(self):
+        """
+        Tests the switches of the checks of the requests from web pages
+        """
+
+        class _OpenHandler(QuietHandler):
+            allowed_content_types = None
+            allowed_origins = None
+
+        port = self.serve(_OpenHandler)
+        self.assertIn(
+            b"200",
+            self.post(
+                port,
+                "Content-Type: text/plain\r\nOrigin: http://evil.example\r\n",
+            ),
+        )
+
+        # A single string is one value, not a substring search
+        class _StringHandler(QuietHandler):
+            allowed_origins = "https://app.example.com"
+
+        port = self.serve(_StringHandler)
+        for origin, status in (
+            ("https://app", b"403"),
+            ("https://app.example.com", b"200"),
+        ):
+            with sub_test(self, origin=origin):
+                headers = "Content-Type: application/json\r\nOrigin: {0}\r\n"
+                self.assertIn(status, self.post(port, headers.format(origin)))
 
     def test_module_size_limit(self):
         """

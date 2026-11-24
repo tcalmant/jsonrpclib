@@ -728,6 +728,19 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
     # Maximum number of bytes read from the socket at once
     max_chunk_size = 10 * 1024 * 1024
 
+    # Media types accepted in the Content-Type of a request, besides the one of
+    # the configuration (None accepts any). A web page can only send the
+    # others after a CORS preflight request, which this handler refuses.
+    allowed_content_types = (
+        "application/json",
+        "application/json-rpc",
+        "application/jsonrequest",
+    )
+
+    # Values accepted in the Origin header of a request, which browsers send.
+    # Empty: refuse every request from a web page. None: accept any.
+    allowed_origins = ()
+
     # Values accepted in the Host header, port included, against DNS
     # rebinding (None: accept any; a single string is one value)
     allowed_hosts = None
@@ -773,6 +786,18 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
         # Retrieve the configuration
         config = getattr(self.server, "json_config", jsonrpclib.config.DEFAULT)
 
+        # Refuse the requests a web page can send without the consent of the
+        # server, before reading them
+        origin = self.headers.get("origin", None)
+        allowed_origins = utils.allowed_values(self.allowed_origins)
+        if (
+            origin is not None
+            and allowed_origins is not None
+            and origin not in allowed_origins
+        ):
+            self._send_fault_response(403, "Origin not allowed.", config)
+            return
+
         allowed_hosts = utils.allowed_values(self.allowed_hosts)
         if allowed_hosts is not None:
             try:
@@ -786,6 +811,18 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
                 host.lower() for host in allowed_hosts
             ]:
                 self._send_fault_response(403, "Host not allowed.", config)
+                return
+
+        allowed_content_types = utils.allowed_values(self.allowed_content_types)
+        if allowed_content_types is not None:
+            content_type = self.headers.get("content-type", "")
+            media_type = content_type.split(";", 1)[0].strip().lower()
+            if media_type not in allowed_content_types and (
+                media_type != config.content_type.lower()
+            ):
+                self._send_fault_response(
+                    415, "Unsupported Content-Type.", config
+                )
                 return
 
         encoding = self.headers.get("content-encoding", "identity").lower()
