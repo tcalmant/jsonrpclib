@@ -725,6 +725,10 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
     # Maximum number of bytes read from the socket at once
     max_chunk_size = 10 * 1024 * 1024
 
+    # Values accepted in the Host header, port included, against DNS
+    # rebinding (None: accept any; a single string is one value)
+    allowed_hosts = None
+
     def _send_fault_response(self, status, message, config):
         """
         Sends a JSON-RPC error as the body of an HTTP error response and closes
@@ -760,6 +764,21 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
 
         # Retrieve the configuration
         config = getattr(self.server, "json_config", jsonrpclib.config.DEFAULT)
+
+        allowed_hosts = utils.allowed_values(self.allowed_hosts)
+        if allowed_hosts is not None:
+            try:
+                hosts = self.headers.get_all("host", ())
+            except AttributeError:
+                # Python 2.7: rfc822.Message
+                hosts = self.headers.getheaders("host")
+            # Several Host fields can't be checked (RFC 9112, 3.2). Host names
+            # are case-insensitive (RFC 9110, 4.2.3)
+            if len(hosts) != 1 or hosts[0].lower() not in [
+                host.lower() for host in allowed_hosts
+            ]:
+                self._send_fault_response(403, "Host not allowed.", config)
+                return
 
         # Check the framing of the request before reading anything from it.
         # Note that the body of a request without a Content-Length can't be

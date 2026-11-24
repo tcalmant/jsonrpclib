@@ -175,3 +175,16 @@ ITERABLE_TYPES = (list, set, frozenset, tuple)
 VALUE_TYPES = (bool, type(None))
 
 PRIMITIVE_TYPES = STRING_TYPES + NUMERIC_TYPES + VALUE_TYPES
+
+
+def allowed_values(values):
+    """
+    Reads a setting listing the allowed values of a header
+
+    :param values: A tuple of values, a single string, or None
+    :return: The tuple of values, or None (no check)
+    """
+    if isinstance(values, STRING_TYPES):
+        # A forgotten comma would make each test a substring search
+        return (values,)
+    return values

@@ -30,7 +30,7 @@ from jsonrpclib.SimpleJSONRPCServer import (
 from jsonrpclib.utils import from_bytes
 
 # Tests utilities
-from tests.utilities import UtilityServer, raw_post
+from tests.utilities import UtilityServer, raw_post, sub_test
 
 # ------------------------------------------------------------------------------
 
@@ -413,3 +413,100 @@ class HeadersTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
             srv_thread.join(5)
+
+
+# ------------------------------------------------------------------------------
+
+PING = b'{"jsonrpc": "2.0", "method": "ping", "id": "1"}'
+
+
+class QuietHandler(SimpleJSONRPCRequestHandler):
+    """
+    Silences the request logs
+    """
+
+    def log_request(self, code="-", size="-"):
+        pass
+
+    def log_error(self, *args):
+        pass
+
+
+class RequestFilterTests(unittest.TestCase):
+    """
+    Checks the requests refused before being read
+    """
+
+    def serve(self, handler=QuietHandler):
+        """
+        Starts a server with the given request handler
+
+        :return: The port of the server
+        """
+        srv = SimpleJSONRPCServer(
+            (HOST, 0), requestHandler=handler, logRequests=False
+        )
+        srv.register_function(lambda: "pong", "ping")
+        thread = threading.Thread(target=srv.serve_forever)
+        thread.daemon = True
+        thread.start()
+
+        def stop():
+            srv.shutdown()
+            srv.server_close()
+            thread.join(5)
+
+        self.addCleanup(stop)
+        return srv.socket.getsockname()[1]
+
+    def post(self, port, headers, body=PING):
+        """
+        Posts the body with the given headers, and returns the status line
+        """
+        headers += "Content-Length: {0}\r\n".format(len(body))
+        return raw_post(HOST, port, headers, body).split(b"\r\n")[0]
+
+    def test_allowed_hosts(self):
+        """
+        Tests the check of the Host header, against DNS rebinding
+        """
+
+        class _HostHandler(QuietHandler):
+            allowed_hosts = ("rpc.example",)
+
+        # No check by default
+        port = self.serve()
+        self.assertIn(
+            b"200", self.post(port, "Content-Type: application/json\r\n")
+        )
+
+        # raw_post() sends the IP address as Host: DNS rebinding
+        port = self.serve(_HostHandler)
+        self.assertIn(
+            b"403", self.post(port, "Content-Type: application/json\r\n")
+        )
+
+        # Host names are case-insensitive, and several Host fields are refused
+        class _UpperHostHandler(QuietHandler):
+            allowed_hosts = ("LOCALHOST",)
+
+        port = self.serve(_UpperHostHandler)
+        headers = "Content-Type: application/json\r\nContent-Length: {0}\r\n"
+        for extra, status in (("", b"200"), ("Host: localhost\r\n", b"403")):
+            with sub_test(self, extra=extra):
+                response = raw_post(
+                    "localhost",
+                    port,
+                    extra + headers.format(len(PING)),
+                    PING,
+                )
+                self.assertIn(status, response.split(b"\r\n")[0])
+
+        # A single string is one value, not a sequence of characters
+        class _StringHandler(QuietHandler):
+            allowed_hosts = HOST
+
+        port = self.serve(_StringHandler)
+        self.assertIn(
+            b"200", self.post(port, "Content-Type: application/json\r\n")
+        )
