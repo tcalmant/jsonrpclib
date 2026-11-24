@@ -59,10 +59,12 @@ See https://github.com/tcalmant/jsonrpclib for more info.
 
 # Standard library
 import contextlib
+import io
 import logging
 import math
 import os
 import socket
+import struct
 import uuid
 
 try:
@@ -109,6 +111,15 @@ __docformat__ = "restructuredtext en"
 
 # Create the logger
 _logger = logging.getLogger(__name__)
+
+# Default maximum size of a response body, before and after decompression, in
+# bytes (0 means unlimited)
+MAX_RESPONSE_SIZE = 64 * 1024 * 1024
+
+# Default maximum size of a gzip response body once decompressed, in bytes (0
+# means unlimited): a small compressed body costs about 50 times its expanded
+# size in memory once parsed. MAX_RESPONSE_SIZE applies too.
+MAX_DECOMPRESSED_RESPONSE_SIZE = 10 * 1024 * 1024
 
 # ------------------------------------------------------------------------------
 # JSON library selection
@@ -296,6 +307,20 @@ class TransportMixIn(object):
     # Use the configuration to change the content-type
     readonly_headers = ("content-length", "content-type")
 
+    # Timeout of the network operations, in seconds (None: platform default).
+    # Not set by default: some legitimate calls last for minutes
+    timeout = None
+
+    # Maximum size of a response body, before and after decompression, in
+    # bytes (0 means unlimited); None uses the value of MAX_RESPONSE_SIZE,
+    # read at each response
+    max_response_size = None
+
+    # Maximum size of a gzip response body once decompressed, in bytes (0
+    # means unlimited); None uses the value of MAX_DECOMPRESSED_RESPONSE_SIZE,
+    # read at each response
+    max_decompressed_response_size = None
+
     def __init__(self, config=jsonrpclib.config.DEFAULT, context=None):
         """
         Sets up the transport
@@ -401,6 +426,11 @@ class TransportMixIn(object):
         :return: Parsed response.
         """
         connection = self.make_connection(host)
+        if self.timeout is not None:
+            # Also applies to a kept-alive connection
+            connection.timeout = self.timeout
+            if connection.sock is not None:
+                connection.sock.settimeout(self.timeout)
         try:
             self.send_request(connection, handler, request_body, verbose)
             self.send_content(connection, request_body)
@@ -417,9 +447,9 @@ class TransportMixIn(object):
             self.close()
             raise
 
-        # Discard any response data and raise exception
-        if response.getheader("content-length", 0):
-            response.read()
+        # Close the connection instead of reading the body, which the server
+        # may make as large as it wants
+        self.close()
         raise TransportError(
             _redacted_host(host) + handler,
             response.status,
@@ -474,6 +504,79 @@ class TransportMixIn(object):
         connection.endheaders()
         if request_body:
             connection.send(request_body)
+
+    def parse_response(self, response):
+        """
+        Reads and parses the body of a response, refusing it when it exceeds
+        max_response_size, or max_decompressed_response_size once decompressed
+
+        :param response: An HTTP response, or a file-like object
+        :return: The unmarshalled response
+        :raise ProtocolError: The response is too large
+        """
+        limit = self.max_response_size
+        if limit is None:
+            limit = MAX_RESPONSE_SIZE
+        limit = limit or None
+
+        def read(stream, limit):
+            """
+            Reads one byte more than the limit, to detect an excess (or a
+            decompression bomb) without reading or expanding all of it
+            """
+            if limit is None:
+                return stream.read()
+
+            chunks = []
+            size = limit + 1
+            while size > 0:
+                chunk = stream.read(min(size, 65536))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                size -= len(chunk)
+
+            data = b"".join(chunks)
+            if len(data) > limit:
+                raise ProtocolError(
+                    "Response larger than {0} bytes".format(limit)
+                )
+            return data
+
+        data = read(response, limit)
+        if (
+            gzip is not None
+            and hasattr(response, "getheader")
+            and response.getheader("Content-Encoding", "") == "gzip"
+        ):
+            gzip_limit = self.max_decompressed_response_size
+            if gzip_limit is None:
+                gzip_limit = MAX_DECOMPRESSED_RESPONSE_SIZE
+            limits = [x for x in (gzip_limit, limit) if x]
+            gzip_limit = min(limits) if limits else None
+            try:
+                with contextlib.closing(
+                    gzip.GzipFile(mode="rb", fileobj=io.BytesIO(data))
+                ) as stream:
+                    data = read(stream, gzip_limit)
+            except (
+                IOError,
+                OSError,
+                EOFError,
+                struct.error,  # Truncated body, on Python 2.7
+                gzip.zlib.error,
+            ) as ex:
+                raise ProtocolError(
+                    "Invalid gzip response ({0})".format(type(ex).__name__)
+                )
+
+        if self.verbose:
+            _logger.debug("body: %r", data)
+
+        parser, target = self.getparser()
+        parser.feed(data)
+        parser.close()
+        return target.close()
 
     @staticmethod
     def getparser():
@@ -543,6 +646,9 @@ class UnixHTTPConnection(HTTPConnection):
         Connects to the described server
         """
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        # pylint: disable=protected-access
+        if self.timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+            self.sock.settimeout(self.timeout)
         self.sock.connect(self.path)
 
 
@@ -605,6 +711,8 @@ class ServerProxy(XMLServerProxy):
         history=None,
         config=jsonrpclib.config.DEFAULT,
         context=None,
+        timeout=None,
+        max_response_size=None,
     ):
         """
         Sets up the server proxy
@@ -618,6 +726,10 @@ class ServerProxy(XMLServerProxy):
         :param history: History object (for tests)
         :param config: A JSONRPClib Config instance
         :param context: The optional SSLContext to use
+        :param timeout: Timeout of the network operations, in seconds
+                        (default: the one of the transport)
+        :param max_response_size: Maximum size of a response, in bytes, 0 for
+                                  no limit (default: the one of the transport)
         """
         # Store the configuration
         self._config = config
@@ -674,6 +786,11 @@ class ServerProxy(XMLServerProxy):
                     )
                 )
 
+        if timeout is not None:
+            transport.timeout = timeout
+        if max_response_size is not None:
+            transport.max_response_size = max_response_size
+
         self.__transport = transport
 
         self.__encoding = encoding
@@ -701,6 +818,9 @@ class ServerProxy(XMLServerProxy):
             config=self._config,
         )
         response = self._run_request(request)
+        if not response:
+            # Only a notification goes unanswered
+            raise ProtocolError("Empty response to a call.")
         check_for_errors(response)
         return response["result"]
 

@@ -9,8 +9,14 @@ talk to each other properly.
 
 # Standard library
 import decimal
+import gzip
+import io
 import json
+import logging
+import socket
 import sys
+import threading
+import time
 import unittest
 
 # JSON-RPC library
@@ -335,6 +341,225 @@ class CheckForErrorsTests(unittest.TestCase):
         with self.assertRaises(jsonrpclib.ProtocolError) as ctx:
             check_for_errors(result)
         self.assertIn("something went wrong", str(ctx.exception))
+
+
+class FakeResponse(object):
+    """
+    A minimal HTTP response, as read by Transport.parse_response()
+    """
+
+    def __init__(self, body, encoding=None):
+        self._stream = io.BytesIO(body)
+        self._encoding = encoding
+
+    def read(self, size=-1):
+        return self._stream.read(size)
+
+    def getheader(self, name, default=None):
+        if name.lower() == "content-encoding" and self._encoding:
+            return self._encoding
+        return default
+
+
+def gzip_compress(data):
+    """
+    Compresses the given bytes with gzip
+    """
+    buffer = io.BytesIO()
+    handle = gzip.GzipFile(fileobj=buffer, mode="wb")
+    try:
+        handle.write(data)
+    finally:
+        handle.close()
+    return buffer.getvalue()
+
+
+class ClientSafetyTests(unittest.TestCase):
+    """
+    Checks what a client accepts from a server it doesn't trust
+    """
+
+    def test_response_size_limit(self):
+        """
+        Tests that a response larger than max_response_size is refused, before
+        and after its decompression, without expanding it entirely
+        """
+        limit = 1024
+        small = b'{"result": 1}'
+        large = b'{"result": "' + b"a" * (100 * limit) + b'"}'
+        for body, encoding, stream_type, too_large in (
+            (small, None, FakeResponse, False),
+            (small, "gzip", FakeResponse, False),
+            (small, None, io.BytesIO, False),
+            (large, None, FakeResponse, True),
+            (large, "gzip", FakeResponse, True),
+            (large, None, io.BytesIO, True),
+        ):
+            with sub_test(self, encoding=encoding, too_large=too_large):
+                transport = jsonrpclib.jsonrpc.Transport(
+                    jsonrpclib.config.DEFAULT
+                )
+                transport.max_response_size = limit
+                if encoding == "gzip":
+                    body = gzip_compress(body)
+                    # The compressed body stays under the limit
+                    self.assertLess(len(body), limit)
+
+                if stream_type is FakeResponse:
+                    response = FakeResponse(body, encoding)
+                else:
+                    # Plain stream, as given by Pelix
+                    response = io.BytesIO(body)
+
+                if too_large:
+                    self.assertRaises(
+                        jsonrpclib.ProtocolError,
+                        transport.parse_response,
+                        response,
+                    )
+                else:
+                    self.assertEqual(
+                        {"result": 1},
+                        json.loads(transport.parse_response(response)),
+                    )
+
+        # The module default applies when the transport sets no limit, and
+        # the argument of the proxy sets the one of its transport
+        self.assertEqual(64 * 1024 * 1024, jsonrpclib.jsonrpc.MAX_RESPONSE_SIZE)
+        transport = jsonrpclib.jsonrpc.Transport(jsonrpclib.config.DEFAULT)
+        jsonrpclib.jsonrpc.MAX_RESPONSE_SIZE = limit
+        try:
+            self.assertRaises(
+                jsonrpclib.ProtocolError,
+                transport.parse_response,
+                FakeResponse(large, None),
+            )
+        finally:
+            jsonrpclib.jsonrpc.MAX_RESPONSE_SIZE = 64 * 1024 * 1024
+
+        # A compressed body has its own limit once decompressed, whatever the
+        # response limit
+        self.assertEqual(
+            10 * 1024 * 1024, jsonrpclib.jsonrpc.MAX_DECOMPRESSED_RESPONSE_SIZE
+        )
+        for response_limit, gzip_limit, too_large in (
+            (None, limit, True),
+            (0, limit, True),
+            (0, 0, False),
+        ):
+            with sub_test(self, response_limit=response_limit, gzip=gzip_limit):
+                transport = jsonrpclib.jsonrpc.Transport(
+                    jsonrpclib.config.DEFAULT
+                )
+                transport.max_response_size = response_limit
+                transport.max_decompressed_response_size = gzip_limit
+                response = FakeResponse(gzip_compress(large), "gzip")
+                if too_large:
+                    self.assertRaises(
+                        jsonrpclib.ProtocolError,
+                        transport.parse_response,
+                        response,
+                    )
+                else:
+                    transport.parse_response(response)
+
+        proxy = jsonrpclib.ServerProxy(
+            "http://localhost/", max_response_size=limit
+        )
+        self.assertEqual(limit, proxy._ServerProxy__transport.max_response_size)
+
+        # In verbose mode, the body goes to the logs
+        records = []
+        handler = logging.Handler(logging.DEBUG)
+        handler.emit = records.append
+        logger = logging.getLogger("jsonrpclib.jsonrpc")
+        level = logger.level
+        logger.addHandler(handler)
+        logger.setLevel(logging.DEBUG)
+        try:
+            transport.verbose = True
+            transport.parse_response(FakeResponse(small, None))
+        finally:
+            logger.removeHandler(handler)
+            logger.setLevel(level)
+        self.assertTrue(any(small in r.getMessage().encode() for r in records))
+
+        # A broken compressed body is a protocol error
+        valid = gzip_compress(small)
+        for body in (valid[:-4], b"not gzip", valid[:10] + b"x" * 20):
+            with sub_test(self, broken=body):
+                transport = jsonrpclib.jsonrpc.Transport(
+                    jsonrpclib.config.DEFAULT
+                )
+                self.assertRaises(
+                    jsonrpclib.ProtocolError,
+                    transport.parse_response,
+                    FakeResponse(body, "gzip"),
+                )
+
+    def test_client_timeout(self):
+        """
+        Tests that a server which never answers doesn't block the client
+        """
+        # Accepts the connections (backlog) but never answers
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(5)
+        try:
+            client = jsonrpclib.ServerProxy(
+                "http://127.0.0.1:{0}".format(listener.getsockname()[1]),
+                timeout=0.5,
+            )
+            start = time.time()
+            self.assertRaises(socket.timeout, client.ping)
+            self.assertLess(time.time() - start, 5)
+        finally:
+            listener.close()
+
+    def test_empty_response(self):
+        """
+        Tests that a call answered by nothing raises a ProtocolError
+        """
+        client = jsonrpclib.ServerProxy("http://localhost:1")
+        for answer in (None, [], {}):
+            client._run_request = lambda request, notify=False: answer
+            with sub_test(self, answer=answer):
+                self.assertRaises(jsonrpclib.ProtocolError, client.getbalance)
+
+    def test_error_body_not_read(self):
+        """
+        Tests that the body of an HTTP error response is not read: the server
+        chooses its size
+        """
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+
+        def serve():
+            conn, _ = listener.accept()
+            try:
+                conn.recv(65536)
+                # Announces a huge body, sends a few bytes, then waits
+                conn.sendall(
+                    b"HTTP/1.0 500 Oops\r\nContent-Length: 100000000\r\n\r\nx"
+                )
+                time.sleep(3)
+            finally:
+                conn.close()
+
+        thread = threading.Thread(target=serve)
+        thread.daemon = True
+        thread.start()
+        try:
+            client = jsonrpclib.ServerProxy(
+                "http://127.0.0.1:{0}".format(listener.getsockname()[1]),
+                timeout=10,
+            )
+            start = time.time()
+            self.assertRaises(jsonrpclib.jsonrpc.TransportError, client.ping)
+            self.assertLess(time.time() - start, 2)
+        finally:
+            listener.close()
 
 
 class PayloadTests(unittest.TestCase):

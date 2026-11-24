@@ -443,14 +443,14 @@ class RequestFilterTests(unittest.TestCase):
     or never finished
     """
 
-    def serve(self, handler=QuietHandler):
+    def serve(self, handler=QuietHandler, config=jsonrpclib.config.DEFAULT):
         """
         Starts a server with the given request handler
 
         :return: The port of the server
         """
         srv = SimpleJSONRPCServer(
-            (HOST, 0), requestHandler=handler, logRequests=False
+            (HOST, 0), requestHandler=handler, logRequests=False, config=config
         )
         srv.register_function(lambda: "pong", "ping")
         srv.register_function(time.sleep, "sleep")
@@ -496,6 +496,13 @@ class RequestFilterTests(unittest.TestCase):
         ):
             with sub_test(self, headers=headers):
                 self.assertIn(status, self.post(port, headers))
+
+        # The content type of the configuration is accepted too
+        config = jsonrpclib.config.Config(content_type="application/x-rpc")
+        port = self.serve(config=config)
+        self.assertIn(
+            b"200", self.post(port, "Content-Type: application/x-rpc\r\n")
+        )
 
     def test_browser_checks_disabled(self):
         """
@@ -607,10 +614,10 @@ class RequestFilterTests(unittest.TestCase):
                 b"POST / HTTP/1.0\r\nContent-Type: application/json\r\n"
                 b"Content-Length: 10\r\n\r\n"
             )
-            # raw_post() has a timeout of its own: ServerProxy has none yet
-            self.assertIn(
-                b"200", self.post(port, "Content-Type: application/json\r\n")
+            client = jsonrpclib.ServerProxy(
+                "http://{0}:{1}".format(HOST, port), timeout=5
             )
+            self.assertEqual("pong", client.ping())
 
             # The idle client gets no answer: a timeout is not a server error
             idle.settimeout(5)
