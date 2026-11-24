@@ -289,6 +289,9 @@ def dump(
         # Find fields and filter them by name
         fields = _find_fields(obj)
         fields.difference_update(ignore_list)
+        if not config.allow_private_attributes:
+            # Internal state, often secret
+            fields = set(name for name in fields if not name.startswith("_"))
 
         # Dump field values
         attrs = {}
@@ -484,6 +487,10 @@ def load(obj, classes=None, config=jsonrpclib.config.DEFAULT):
     raw_jsonclass = obj.pop("__jsonclass__")
 
     for key, value in obj.items():
+        if not config.allow_private_attributes and key.startswith("_"):
+            # The peer must not set the internal state (__dict__, ...)
+            continue
+
         # Recursive loading
         setattr(new_obj, key, load(value, classes, config))
 

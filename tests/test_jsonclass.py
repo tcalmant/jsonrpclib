@@ -9,6 +9,7 @@ Tests the jsonclass module, for bean (de)serialization
 # Standard library
 import collections
 import datetime
+import itertools
 import sys
 
 try:
@@ -327,17 +328,26 @@ class SerializationTests(unittest.TestCase):
             ),
         }
 
-        for clazz, fields in types.items():
+        private_config = self.config.copy()
+        private_config.allow_private_attributes = True
+
+        for (clazz, fields), config in itertools.product(
+            types.items(), (self.config, private_config)
+        ):
             # Prepare the bean
             data = clazz()
 
             # Dump it...
-            serialized = dump(data)
+            serialized = dump(data, config=config)
 
-            # Check serialized content
+            # Check serialized content: private attributes are only sent
+            # when explicitly allowed
             self.assertIn("__jsonclass__", serialized)
             for field in fields:
-                self.assertIn(field, serialized)
+                if config.allow_private_attributes or field[0] != "_":
+                    self.assertIn(field, serialized)
+                else:
+                    self.assertNotIn(field, serialized)
 
             # Check class name
             self.assertEqual(
@@ -346,7 +356,7 @@ class SerializationTests(unittest.TestCase):
             )
 
             # Reload it
-            deserialized = load(serialized, config=self.config)
+            deserialized = load(serialized, config=config)
 
             # Dictionary is left as-is
             self.assertIn(
@@ -365,6 +375,28 @@ class SerializationTests(unittest.TestCase):
             self.assertEqual(
                 deserialized, data, "Source and deserialized bean are not equal"
             )
+
+    def test_load_ignores_private_attributes(self):
+        """
+        Tests that the peer can't set the private attributes of a bean, unless
+        explicitly allowed
+        """
+        private_config = self.config.copy()
+        private_config.allow_private_attributes = True
+
+        for name, value in (
+            ("_protected", "forged"),
+            ("_Bean__private", "forged"),
+            ("__dict__", {"public": "forged"}),
+        ):
+            payload = {"__jsonclass__": ["Bean", []], name: value}
+            with sub_test(self, name=name):
+                bean = load(payload, config=self.config)
+                self.assertEqual(Bean(), bean)
+
+                if name != "__dict__":
+                    bean = load(payload, config=private_config)
+                    self.assertEqual("forged", getattr(bean, name))
 
     def test_config_custom(self):
         """
@@ -497,7 +529,7 @@ class SerializationTests(unittest.TestCase):
 
         # Nor through the attributes set after the construction, which the C
         # implementation refuses but not the Python one (Python 2.7)
-        private = jsonrpclib.config.Config()
+        private = jsonrpclib.config.Config(allow_private_attributes=True)
         for attributes in (
             {"_exp": 100000000},
             {"_exp": "n", "_is_special": True},
