@@ -8,11 +8,11 @@ name: CI Build
 
 on:
   push:
-    branches: ["main", "1.2.x"]
+    branches: ["main"]
     tags:
       - "**"
   pull_request:
-    branches: ["main", "1.2.x"]
+    branches: ["main"]
 
 permissions:
   contents: read
