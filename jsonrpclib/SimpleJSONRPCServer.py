@@ -101,6 +101,30 @@ MAX_ECHOED_REQUEST_SIZE = 256
 # ------------------------------------------------------------------------------
 
 
+def _is_json_value(value):
+    """
+    Tells if a value only holds JSON types, which can be sent back as is
+
+    :param value: A loaded value
+    :return: True if it only holds JSON types
+    """
+    # Iterative: the value can be nested as deep as the parser allows
+    pending = [value]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, (utils.ListType, utils.TupleType)):
+            pending.extend(value)
+        elif isinstance(value, utils.DictType):
+            if not all(isinstance(key, utils.STRING_TYPES) for key in value):
+                return False
+            pending.extend(value.values())
+        elif value is not None and not isinstance(
+            value, utils.STRING_TYPES + utils.NUMERIC_TYPES
+        ):
+            return False
+    return True
+
+
 def get_version(request):
     """
     Computes the JSON-RPC version
@@ -198,6 +222,16 @@ def validate_request(request, json_config):
 
     # Get the request ID
     rpcid = request.get("id", None)
+    if not _is_json_value(rpcid):
+        # Turned into an object by the class translation: it can't be sent
+        # back, the response would fail after the call
+        fault = Fault(
+            -32600,
+            "Request ID must be a JSON value.",
+            config=json_config,
+        )
+        _logger.warning("Invalid request ID type: %s", type(rpcid).__name__)
+        return fault
 
     # Check request version
     version = get_version(request)

@@ -138,6 +138,43 @@ class RequestLimitsTests(unittest.TestCase):
     Checks the requests refused by the dispatcher
     """
 
+    def test_request_id_type(self):
+        """
+        Tests that a request ID which can't be sent back (turned into an
+        object by the class translation) is refused before the call, and that
+        any JSON value is accepted, in JSON-RPC 1.0 and 2.0
+        """
+        called = []
+        dispatcher = SimpleJSONRPCDispatcher()
+        dispatcher.register_function(lambda: called.append(1), "send")
+        decimal_id = {"__jsonclass__": ["decimal.Decimal", ["3"]]}
+        for rpcid, valid in (
+            ("a", True),
+            (1, True),
+            (1.5, True),
+            (True, True),
+            ([1, None], True),
+            ({"a": [1]}, True),
+            (decimal_id, False),
+            ([decimal_id], False),
+            ({"a": decimal_id}, False),
+        ):
+            for version in ("2.0", None):
+                request = {"id": rpcid, "method": "send", "params": []}
+                if version:
+                    request["jsonrpc"] = version
+                with sub_test(self, rpcid=rpcid, version=version):
+                    del called[:]
+                    response = json.loads(
+                        dispatcher._marshaled_dispatch(json.dumps(request))
+                    )
+                    self.assertEqual(valid, bool(called))
+                    if valid:
+                        self.assertIsNone(response.get("error"))
+                        self.assertEqual(rpcid, response["id"])
+                    else:
+                        self.assertEqual(-32600, response["error"]["code"])
+
     def test_non_ascii_request(self):
         """
         Tests that the errors quoting a non-ASCII request (unicode on Python
