@@ -95,6 +95,10 @@ _logger = logging.getLogger(__name__)
 # Maximum size of a JSON-RPC request body (0 means unlimited)
 MAX_REQUEST_SIZE = 0
 
+# Maximum number of requests in a batch, or of calls in a system.multicall
+# (0 means unlimited)
+MAX_BATCH_SIZE = 1000
+
 # Maximum number of characters of a request quoted back in an error message
 MAX_ECHOED_REQUEST_SIZE = 256
 
@@ -337,6 +341,15 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
 
         if isinstance(request, utils.ListType):
             # This SHOULD be a batch, by spec
+            if MAX_BATCH_SIZE and len(request) > MAX_BATCH_SIZE:
+                fault = Fault(
+                    -32600,
+                    "Batch of more than {0} requests.".format(MAX_BATCH_SIZE),
+                    config=self.json_config,
+                )
+                _logger.warning("Batch too large: %d requests", len(request))
+                return fault.dump()
+
             responses = []
             for req_entry in request:
                 # Validate the request
@@ -497,6 +510,19 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
             # JSON conversion exception
             fault = _server_error_fault(config, "preparing the JSON-RPC result")
             return fault.dump()
+
+    def system_multicall(self, call_list):
+        """
+        Calls the methods of the list, bounded as a batch (see
+        SimpleXMLRPCDispatcher.system_multicall)
+        """
+        if MAX_BATCH_SIZE and len(call_list) > MAX_BATCH_SIZE:
+            return Fault(
+                -32600,
+                "Multicall of more than {0} calls.".format(MAX_BATCH_SIZE),
+                config=self.json_config,
+            )
+        return SimpleXMLRPCDispatcher.system_multicall(self, call_list)
 
     def _dispatch(self, method, params, config=None):
         """

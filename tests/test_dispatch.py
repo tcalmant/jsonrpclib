@@ -138,6 +138,51 @@ class RequestLimitsTests(unittest.TestCase):
     Checks the requests refused by the dispatcher
     """
 
+    def test_batch_size_limit(self):
+        """
+        Tests that a batch larger than MAX_BATCH_SIZE is refused as a whole,
+        unless the limit is 0
+        """
+        import jsonrpclib.SimpleJSONRPCServer as server_module
+
+        dispatcher = SimpleJSONRPCDispatcher()
+        dispatcher.register_function(lambda: "pong", "ping")
+        dispatcher.register_multicall_functions()
+        limit = server_module.MAX_BATCH_SIZE
+        for size, max_size, accepted in (
+            (10, limit, True),
+            (limit + 1, limit, False),
+            (limit + 1, 0, True),
+        ):
+            batch = [
+                {"jsonrpc": "2.0", "id": i, "method": "ping"}
+                for i in range(size)
+            ]
+            # Same bound for the calls of a system.multicall
+            multicall = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "system.multicall",
+                "params": [[{"methodName": "ping", "params": []}] * size],
+            }
+            for request in (batch, multicall):
+                with sub_test(
+                    self, size=size, limit=max_size, batch=request is batch
+                ):
+                    server_module.MAX_BATCH_SIZE = max_size
+                    try:
+                        response = json.loads(
+                            dispatcher._marshaled_dispatch(json.dumps(request))
+                        )
+                    finally:
+                        server_module.MAX_BATCH_SIZE = limit
+                    if accepted:
+                        if request is multicall:
+                            response = response["result"]
+                        self.assertEqual(size, len(response))
+                    else:
+                        self.assertEqual(-32600, response["error"]["code"])
+
     def test_request_id_type(self):
         """
         Tests that a request ID which can't be sent back (turned into an
