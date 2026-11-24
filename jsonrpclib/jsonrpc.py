@@ -118,6 +118,20 @@ jloads, jdumps = jsonlib.get_handler_methods()
 # XMLRPClib re-implementations
 
 
+def _redacted_host(host):
+    """
+    Hides the password of the credentials of a network location, which must
+    not reach the logs
+
+    :param host: A network location (user:password@host:port)
+    :return: The network location, with the password replaced
+    """
+    credentials, sep, address = host.rpartition("@")
+    if not sep:
+        return host
+    return "{0}:***@{1}".format(credentials.partition(":")[0], address)
+
+
 class ProtocolError(Exception):
     """
     JSON-RPC error
@@ -372,7 +386,10 @@ class TransportMixIn(object):
         if response.getheader("content-length", 0):
             response.read()
         raise TransportError(
-            host + handler, response.status, response.reason, response.msg
+            _redacted_host(host) + handler,
+            response.status,
+            response.reason,
+            response.msg,
         )
 
     def send_request(self, connection, handler, request_body, debug=0):
@@ -572,6 +589,15 @@ class ServerProxy(XMLServerProxy):
         self.__version = version or config.version
 
         su = urlparse(uri)
+        try:
+            su.port
+        except ValueError:
+            # Not quoted: a password holding a raw "/", "#" or "?" ends the
+            # network location early, its first part is then read as the port
+            raise ValueError(
+                "Invalid port in the URI: the special characters of the "
+                "credentials must be percent-encoded"
+            )
         schema = su.scheme
         self.__host = su.netloc
         self.__handler = su.path
@@ -698,6 +724,20 @@ class ServerProxy(XMLServerProxy):
         else:
             return_obj = loads(response, self._config)
             return return_obj
+
+    def __repr__(self):
+        """
+        String representation, without the password of the URL
+        """
+        # __class__: ServerProxy is an old-style class on Python 2.7
+        return "<{0} for {1}{2}>".format(
+            self.__class__.__name__,
+            _redacted_host(self.__host),
+            self.__handler,
+        )
+
+    # Before Python 3.8, xmlrpclib aliases __str__ to its own __repr__
+    __str__ = __repr__
 
     def __getattr__(self, name):
         """

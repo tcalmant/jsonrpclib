@@ -186,6 +186,36 @@ class InternalTests(unittest.TestCase):
 
         self.assertRaises(jsonrpclib.TransportError, badserver.foo)
 
+    def test_credentials_not_shown(self):
+        """
+        Tests that the password of the URL doesn't appear in the representation
+        of the proxy nor in the transport errors
+        """
+        client = jsonrpclib.ServerProxy(
+            "http://rpcuser:S3cretPass@localhost:{0}/nowhere".format(self.port)
+        )
+        for text in (repr(client), str(client)):
+            self.assertNotIn("S3cretPass", text)
+        self.assertIn("rpcuser:***@localhost", repr(client))
+        # Old-style class on Python 2.7: its name is not "instance"
+        self.assertTrue(repr(client).startswith("<ServerProxy "))
+
+        try:
+            client.ping()
+        except jsonrpclib.TransportError as ex:
+            for text in (str(ex), repr(ex), ex.url):
+                self.assertNotIn("S3cretPass", text)
+        else:
+            self.fail("No transport error")
+
+        # A raw "/" in the password makes the URI invalid
+        try:
+            jsonrpclib.ServerProxy("http://rpcuser:S3cr/etPass@localhost/")
+        except ValueError as ex:
+            self.assertNotIn("S3cr", str(ex))
+        else:
+            self.fail("Invalid URI accepted")
+
 
 # ------------------------------------------------------------------------------
 
