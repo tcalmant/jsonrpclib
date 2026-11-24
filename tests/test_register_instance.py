@@ -17,7 +17,10 @@ import unittest
 
 # JSON-RPC library
 from jsonrpclib import ProtocolError, ServerProxy
-from jsonrpclib.SimpleJSONRPCServer import SimpleJSONRPCServer
+from jsonrpclib.SimpleJSONRPCServer import (
+    SimpleJSONRPCDispatcher,
+    SimpleJSONRPCServer,
+)
 
 # ------------------------------------------------------------------------------
 
@@ -146,6 +149,32 @@ class RegisterInstanceTests(unittest.TestCase):
                 self.assert_refused(client._private.hello)
             finally:
                 self.tearDown()
+
+    def test_custom_dispatch_attribute_error(self):
+        """
+        Tests that an AttributeError raised by the _dispatch method of the
+        instance doesn't make the server call the method by itself: the
+        method is unknown
+        """
+        called = []
+
+        class _Exported(object):
+            def _dispatch(self, method, params):
+                # Allow list of the methods, as documented by xmlrpc.server
+                return getattr(self, "export_" + method)(*params)
+
+            def export_ping(self):
+                return "pong"
+
+            def wipe(self):
+                called.append(True)
+
+        dispatcher = SimpleJSONRPCDispatcher()
+        dispatcher.register_instance(_Exported())
+        self.assertEqual("pong", dispatcher._dispatch("ping", []))
+        fault = dispatcher._dispatch("wipe", [])
+        self.assertEqual(-32601, fault.faultCode)
+        self.assertFalse(called)
 
     def test_unknown_method(self):
         """

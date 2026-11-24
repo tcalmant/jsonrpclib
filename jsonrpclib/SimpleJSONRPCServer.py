@@ -458,10 +458,17 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
         except KeyError:
             if self.instance is not None:
                 # Try with the registered instance
-                try:
-                    # Instance has a custom dispatcher
-                    return getattr(self.instance, "_dispatch")(method, params)
-                except AttributeError:
+                # Call a custom dispatcher outside of its lookup: an
+                # AttributeError it raises must not bypass it
+                custom_dispatch = getattr(self.instance, "_dispatch", None)
+                if custom_dispatch is not None:
+                    try:
+                        return custom_dispatch(method, params)
+                    except AttributeError:
+                        # Its usual answer to an unknown name (getattr of an
+                        # allowed name): an unknown method, as in 1.2.0
+                        pass
+                else:
                     # Resolve the method name in the instance.
                     # Dotted names let the caller walk the attributes of the
                     # registered instance, which can reach any callable it
