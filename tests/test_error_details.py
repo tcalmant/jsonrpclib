@@ -350,18 +350,31 @@ class ErrorDetailsTests(unittest.TestCase):
     def test_request_handler_error(self):
         """
         Tests that an error raised while handling the request itself doesn't
-        disclose the server paths (it is answered by the do_POST error handler,
-        here with a body which is not valid UTF-8)
+        disclose the server paths (it is answered by the do_POST error
+        handler), and that a body which is not UTF-8 is a parse error
         """
         self.make_client()
-        body = response_body(
-            raw_post(
-                HOST,
-                self.server.socket.getsockname()[1],
-                "Content-Type: application/json-rpc\r\nContent-Length: 4\r\n",
-                b"\xff\xfe\xff\xfe",
+
+        def post(body):
+            return response_body(
+                raw_post(
+                    HOST,
+                    self.server.socket.getsockname()[1],
+                    "Content-Type: application/json-rpc\r\n"
+                    "Content-Length: {0}\r\n".format(len(body)),
+                    body,
+                )
             )
-        )
+
+        body = post(b"\xff\xfe\xff\xfe")
+        self.assertIn("-32700", body)
+        self.assertNotIn("UnicodeDecodeError", body)
+
+        def fail(*args):
+            raise RuntimeError("/secret/path.py")
+
+        self.server._marshaled_dispatch = fail
+        body = post(b"{}")
 
         # The error is reported, without describing the server
         self.assertIsNotNone(
@@ -369,7 +382,6 @@ class ErrorDetailsTests(unittest.TestCase):
         )
         self.assertNotIn(".py", body)
         self.assertNotIn("Traceback", body)
-        self.assertNotIn("UnicodeDecodeError", body)
 
     def post_body(self, body):
         """

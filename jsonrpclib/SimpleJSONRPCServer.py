@@ -696,13 +696,22 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
                 # Available since Python 2.7
                 pass
 
-            # The body is complete and decoded: read it as text
-            data = utils.from_bytes(raw_data)
-
-            # Execute the method
-            response = self.server._marshaled_dispatch(
-                data, getattr(self, "_dispatch", None), self.path
-            )
+            try:
+                # The body is complete and decoded: read it as text
+                data = utils.from_bytes(raw_data)
+                if bytes is str:
+                    # Python 2 keeps the bytes: check them as Python 3 does
+                    data.decode("utf-8")
+            except UnicodeDecodeError:
+                # Sent by the peer: not a server error
+                response = Fault(
+                    -32700, "Request is not UTF-8 text.", config=config
+                ).response()
+            else:
+                # Execute the method
+                response = self.server._marshaled_dispatch(
+                    data, getattr(self, "_dispatch", None), self.path
+                )
 
             # No exception: send a 200 OK
             self.send_response(200)
