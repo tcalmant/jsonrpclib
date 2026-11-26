@@ -57,6 +57,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 #: The reStructuredText field holding the release date
 DATE_FIELD_PATTERN = re.compile(r"^:Release Date:\s*(.+?)\s*$", re.MULTILINE)
 
+#: MyST target of a heading (``(name)=``), meaningless outside of Sphinx
+TARGET_PATTERN = re.compile(r"^\([^()\s]+\)=$")
+
 #: Lines which start a new block rather than continue the previous one
 LINE_START_PATTERN = re.compile(r"([-*+]|\d+[.)])\s|[#|>]")
 
@@ -136,7 +139,11 @@ def find_section(changelog, version):
             ),
             len(lines),
         )
-        return "\n".join(lines[start + 1 : end]).strip()
+        return "\n".join(
+            line
+            for line in lines[start + 1 : end]
+            if not TARGET_PATTERN.match(line.strip())
+        ).strip()
 
     raise KeyError(
         "No section in the changelog for version {0} (tried {1})".format(
