@@ -251,7 +251,8 @@ def validate_request(request, json_config):
             rpcid=rpcid,
             config=json_config,
         )
-        _logger.warning("No version in request: %r", fault.faultString)
+        # Not the request itself: it may hold secrets (passwords, tokens)
+        _logger.warning("No version in request")
         return fault
 
     # Default parameters: empty list
@@ -441,8 +442,9 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
                 ),
                 config=self.json_config,
             )
+            # Not the request itself, quoted to the peer: it may hold secrets
             _logger.warning(
-                "Error parsing request: %r (%r)", fault.faultString, detail
+                "Error parsing request: %s (%r)", type(ex).__name__, detail
             )
             return fault.response()
 

@@ -485,6 +485,10 @@ class ErrorDetailsTests(unittest.TestCase):
         self.assertLess(len(answer), 1024)
         self.assertNotIn(padding, answer)
 
+        # Quoted to the peer, who sent it, not in the logs: it may hold secrets
+        self.assertIn(padding[:10], answer)
+        self.assertNotIn(padding[:10], self.log_handler.get_text())
+
         # The caller still learns what was wrong, and what was left out
         self.assertIn("-32700", answer)
         self.assertIn("characters", answer)
@@ -503,6 +507,7 @@ class ErrorDetailsTests(unittest.TestCase):
 
         self.assertLess(len(answer), 1024)
         self.assertNotIn(padding, answer)
+        self.assertNotIn(padding[:10], self.log_handler.get_text())
         self.assertIn("-32600", answer)
         self.assertIn("characters", answer)
 
