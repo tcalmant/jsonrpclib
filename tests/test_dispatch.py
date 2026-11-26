@@ -16,6 +16,8 @@ import threading
 import unittest
 
 # JSON-RPC library
+import jsonrpclib
+import jsonrpclib.config
 from jsonrpclib.SimpleJSONRPCServer import SimpleJSONRPCDispatcher
 from jsonrpclib.threadpool import ThreadPool
 
@@ -286,6 +288,66 @@ class RequestLimitsTests(unittest.TestCase):
             deep = [deep]
         response = SimpleJSONRPCDispatcher()._unmarshaled_dispatch({"x": deep})
         self.assertEqual(-32600, response["error"]["code"])
+
+    def test_unencodable_result(self):
+        """
+        Tests that a result which can't be encoded gives a server error for
+        its call only, the others of the batch being answered
+        """
+        value = object()
+        try:
+            jsonrpclib.jdumps(value)
+        except Exception:
+            pass
+        else:
+            self.skipTest("The JSON library encodes any object")
+
+        dispatcher = SimpleJSONRPCDispatcher(
+            config=jsonrpclib.config.Config(use_jsonclass=False)
+        )
+        dispatcher.register_function(lambda: value, "bad")
+        dispatcher.register_function(lambda: "pong", "ping")
+        batch = [
+            {"jsonrpc": "2.0", "id": 1, "method": "ping"},
+            {"jsonrpc": "2.0", "id": 2, "method": "bad"},
+        ]
+        response = json.loads(dispatcher._marshaled_dispatch(json.dumps(batch)))
+        self.assertEqual("pong", response[0]["result"])
+        self.assertEqual(-32603, response[1]["error"]["code"])
+        self.assertEqual(2, response[1]["id"])
+
+        # JSON-RPC 1.0 single call
+        request = {"id": 0, "method": "bad", "params": []}
+        response = json.loads(
+            dispatcher._marshaled_dispatch(json.dumps(request))
+        )
+        self.assertEqual(-32603, response["error"]["code"])
+        self.assertEqual(0, response["id"])
+        self.assertNotIn("jsonrpc", response)
+
+        # Nor an ID the JSON library refuses to encode (as ujson does for a
+        # lone surrogate)
+        jdumps = jsonrpclib.jdumps
+
+        def refusing_jdumps(obj, encoding="utf-8"):
+            text = jdumps(obj, encoding)
+            if "refused" in text:
+                raise ValueError("Refused")
+            return text
+
+        jsonrpclib.jdumps = refusing_jdumps
+        try:
+            response = json.loads(
+                dispatcher._marshaled_dispatch(
+                    json.dumps(
+                        {"jsonrpc": "2.0", "id": "refused", "method": "ping"}
+                    )
+                )
+            )
+        finally:
+            jsonrpclib.jdumps = jdumps
+        self.assertEqual(-32603, response["error"]["code"])
+        self.assertIsNone(response["id"])
 
 
 # ------------------------------------------------------------------------------

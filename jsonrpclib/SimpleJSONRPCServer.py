@@ -451,15 +451,45 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
         # Get the response dictionary
         try:
             response = self._unmarshaled_dispatch(request, dispatch_method)
-            if response is not None:
-                # Compute the string representation of the dictionary/list
-                return jsonrpclib.jdumps(response, self.encoding)
-            else:
+            if response is None:
                 # No result (notification)
                 return ""
         except NoMulticallResult:
             # Return an empty string (jsonrpclib internal behaviour)
             return ""
+
+        # Compute the string representation of the dictionary/list
+        try:
+            return jsonrpclib.jdumps(response, self.encoding)
+        except Exception:
+            # The calls ran: answer each one, the entries which can't be
+            # encoded with a server error
+            if isinstance(response, utils.ListType):
+                response = [self._encodable(entry) for entry in response]
+            else:
+                response = self._encodable(response)
+            return jsonrpclib.jdumps(response, self.encoding)
+
+    def _encodable(self, entry):
+        """
+        Returns the given response dictionary, or a server error if it can't
+        be encoded
+
+        :param entry: A JSON-RPC response dictionary
+        :return: A JSON-RPC response dictionary which can be encoded
+        """
+        try:
+            jsonrpclib.jdumps(entry, self.encoding)
+            return entry
+        except Exception:
+            fault = _server_error_fault(self.json_config, "encoding the result")
+            fault.rpcid = entry.get("id")
+            try:
+                jsonrpclib.jdumps(fault.rpcid, self.encoding)
+            except Exception:
+                # The ID itself can't be encoded (refused by the JSON library)
+                fault.rpcid = None
+            return fault.dump(version=2.0 if "jsonrpc" in entry else 1.0)
 
     def _marshaled_single_dispatch(self, request, dispatch_method=None):
         """
