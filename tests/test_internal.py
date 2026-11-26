@@ -10,6 +10,7 @@ talk to each other properly.
 # Standard library
 import decimal
 import json
+import sys
 import unittest
 
 # JSON-RPC library
@@ -220,7 +221,7 @@ class InternalTests(unittest.TestCase):
     def test_non_finite_numbers(self):
         """
         Tests that NaN and Infinity are refused, in both directions, unless
-        explicitly allowed
+        explicitly allowed, as are the integers of too many digits
         """
         allow = jsonrpclib.config.Config(allow_nan=True)
         stdlib = type(jsonrpclib.jsonlib.get_handler()) is (
@@ -260,6 +261,27 @@ class InternalTests(unittest.TestCase):
                     if stdlib:
                         # Other libraries write their own literal (ujson: Inf)
                         self.assertIn(literal, dumped)
+
+        # Integers of too many digits are refused: by Python itself since
+        # 3.11, by the library before (forced here to check it everywhere)
+        big = "1" * 4301
+        if stdlib:
+            self.assertRaises(
+                ValueError, jsonrpclib.loads, '{"id": 1, "result": ' + big + "}"
+            )
+        bounded = jsonrpclib.jsonlib.BOUNDED_DIGITS
+        jsonrpclib.jsonlib.BOUNDED_DIGITS = False
+        if bounded:
+            python_limit = sys.get_int_max_str_digits()
+            sys.set_int_max_str_digits(0)
+        try:
+            loads = jsonrpclib.jsonlib.JsonHandler().get_methods()[0]
+            self.assertRaises(ValueError, loads, "[" + big + "]")
+            self.assertEqual([-int(big[1:])], loads("[-" + big[1:] + "]"))
+        finally:
+            jsonrpclib.jsonlib.BOUNDED_DIGITS = bounded
+            if bounded:
+                sys.set_int_max_str_digits(python_limit)
 
         # A cycle is visited once, then reported by the JSON library, instead
         # of making the check loop forever

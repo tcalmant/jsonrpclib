@@ -22,7 +22,7 @@ TEST_INPUT_MARKER = '"__test_input__"'
 TEST_OUTPUT_MARKER = '"__test_output__"'
 
 
-def _fake_loads(data):
+def _fake_loads(data, **kwargs):  # pylint: disable=unused-argument
     """
     Fake loads method raising a NotImplementedError when a marker is used
     """

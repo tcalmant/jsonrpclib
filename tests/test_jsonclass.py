@@ -34,6 +34,7 @@ except ImportError:
 
 # JSON-RPC library
 import jsonrpclib.config
+import jsonrpclib.jsonlib
 from jsonrpclib.jsonclass import TranslationError, dump, load
 
 # Tests utilities
@@ -473,6 +474,26 @@ class SerializationTests(unittest.TestCase):
                     self.assertRaises(
                         TranslationError, load, payload, config=allow_nan
                     )
+
+        # Nor too many digits, where Python doesn't bound them (forced here)
+        bounded = jsonrpclib.jsonlib.BOUNDED_DIGITS
+        jsonrpclib.jsonlib.BOUNDED_DIGITS = False
+        try:
+            for value, refused in (
+                ("0." + "7" * 4300, False),
+                ("0." + "7" * 4301, True),
+                # Few digits, but a long text: converted by the constructor
+                # of the Python implementation (2.7)
+                ("1e" + "0" * 4400 + "1", True),
+            ):
+                payload = {"__jsonclass__": ["decimal.Decimal", [value]]}
+                with sub_test(self, value=value[:10], size=len(value)):
+                    if refused:
+                        self.assertRaises(TranslationError, load, payload)
+                    else:
+                        self.assertEqual(Decimal(value), load(payload))
+        finally:
+            jsonrpclib.jsonlib.BOUNDED_DIGITS = bounded
 
         # Nor through the attributes set after the construction, which the C
         # implementation refuses but not the Python one (Python 2.7)

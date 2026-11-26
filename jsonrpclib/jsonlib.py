@@ -27,6 +27,7 @@ provides a single interface for all
 """
 
 # Standard library
+import functools
 import json
 import logging
 import re
@@ -44,6 +45,39 @@ __docformat__ = "restructuredtext en"
 # Python version flag
 PYTHON_2 = sys.version_info[0] < 3
 
+# Maximum number of digits of an integer or a Decimal read from a message
+# (None means unlimited), on the Python versions which don't bound them (2.7,
+# 3.6, and 3.7 to 3.10 before their security releases of September 2022):
+# their conversion is quadratic. Same as the default limit of the others.
+MAX_DIGITS = 4300
+
+# Python bounds the digits of integers itself
+BOUNDED_DIGITS = hasattr(sys, "set_int_max_str_digits")
+
+
+def parse_int(text):
+    """
+    Converts an integer read by the JSON library, refusing too many digits
+
+    :param text: The digits of the integer, with its sign
+    :return: The integer
+    :raise ValueError: Too many digits
+    """
+    if MAX_DIGITS is not None and len(text.lstrip("-")) > MAX_DIGITS:
+        raise ValueError("Integer of more than {0} digits".format(MAX_DIGITS))
+    return int(text)
+
+
+def _bounded(loads):
+    """
+    Gives parse_int to a loads method of the json API, where Python doesn't
+    bound the digits itself
+    """
+    if BOUNDED_DIGITS:
+        return loads
+    return functools.partial(loads, parse_int=parse_int)
+
+
 # ------------------------------------------------------------------------------
 
 
@@ -58,12 +92,12 @@ class JsonHandler(object):
         """
         if PYTHON_2:
             # We use the Py2 API with an encoding argument
-            return json.loads, json.dumps
+            return _bounded(json.loads), json.dumps
 
         def dumps_py3(obj, encoding="utf-8"):
             return json.dumps(obj)
 
-        return json.loads, dumps_py3
+        return _bounded(json.loads), dumps_py3
 
 
 class CJsonHandler(JsonHandler):
@@ -88,7 +122,7 @@ class SimpleJsonHandler(JsonHandler):
     def get_methods(self):
         import simplejson
 
-        return simplejson.loads, simplejson.dumps
+        return _bounded(simplejson.loads), simplejson.dumps
 
 
 class UJsonHandler(JsonHandler):

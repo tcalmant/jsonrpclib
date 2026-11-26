@@ -33,6 +33,7 @@ import sys
 
 # Local package
 import jsonrpclib.config
+import jsonrpclib.jsonlib as jsonlib
 import jsonrpclib.utils as utils
 
 # ------------------------------------------------------------------------------
@@ -119,6 +120,29 @@ def _check_decimal(value, config):
         and abs(value.adjusted()) > MAX_DECIMAL_EXPONENT
     ):
         raise ValueError("Decimal exponent out of bounds")
+
+    if (
+        not jsonlib.BOUNDED_DIGITS
+        and jsonlib.MAX_DIGITS is not None
+        and value.is_finite()
+        and len(value.as_tuple().digits) > jsonlib.MAX_DIGITS
+    ):
+        # The Python implementation (2.7) converts the digits to an integer
+        raise ValueError("Decimal of too many digits")
+
+
+def _is_decimal_class(clazz):
+    """
+    Tells if a class is decimal.Decimal or one of its subclasses
+
+    :param clazz: A class
+    :return: True for a Decimal class
+    """
+    return isinstance(clazz, type) and any(
+        base.__name__ == "Decimal"
+        and base.__module__ in ("decimal", "_pydecimal")
+        for base in clazz.__mro__
+    )
 
 
 def _slots_finder(clazz, fields_set):
@@ -413,6 +437,24 @@ def load(obj, classes=None, config=jsonrpclib.config.DEFAULT):
                 type(params).__name__
             )
         )
+
+    if (
+        not jsonlib.BOUNDED_DIGITS
+        and jsonlib.MAX_DIGITS is not None
+        and _is_decimal_class(json_class)
+    ):
+        # The Python implementation (2.7) converts the digits of the text to
+        # an integer in the constructor: refused before. The margin holds the
+        # sign, the point and a bounded exponent.
+        values = (
+            params if isinstance(params, utils.ListType) else params.values()
+        )
+        for value in values:
+            if (
+                isinstance(value, utils.STRING_TYPES)
+                and len(value) > jsonlib.MAX_DIGITS + 16
+            ):
+                raise TranslationError("Decimal of too many digits")
 
     try:
         if isinstance(params, utils.ListType):
