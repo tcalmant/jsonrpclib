@@ -732,6 +732,11 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
     # rebinding (None: accept any; a single string is one value)
     allowed_hosts = None
 
+    # Accept the requests compressed with gzip: no client of this library
+    # sends them, and a small one can expand to the size limit, which costs
+    # about 50 times its size in memory once parsed
+    accept_gzip_requests = False
+
     def _send_fault_response(self, status, message, config):
         """
         Sends a JSON-RPC error as the body of an HTTP error response and closes
@@ -782,6 +787,13 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
             ]:
                 self._send_fault_response(403, "Host not allowed.", config)
                 return
+
+        encoding = self.headers.get("content-encoding", "identity").lower()
+        if encoding == "gzip" and not self.accept_gzip_requests:
+            self._send_fault_response(
+                415, "Compressed requests not accepted.", config
+            )
+            return
 
         # Check the framing of the request before reading anything from it.
         # Note that the body of a request without a Content-Length can't be

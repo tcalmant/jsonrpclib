@@ -47,6 +47,7 @@ class SmallChunksHandler(SimpleJSONRPCRequestHandler):
     """
 
     max_chunk_size = 8
+    accept_gzip_requests = True
 
     def log_request(self, code="-", size="-"):
         """
@@ -60,6 +61,7 @@ class LimitedHandler(SimpleJSONRPCRequestHandler):
     """
 
     max_request_size = 1024
+    accept_gzip_requests = True
 
     def log_request(self, code="-", size="-"):
         """
@@ -178,9 +180,16 @@ class RequestBodyTests(unittest.TestCase):
 
     def test_gzip_request(self):
         """
-        Tests a request with a gzip-compressed body
+        Tests a request with a gzip-compressed body, refused unless the
+        handler accepts it
         """
-        raw = self.call_echo(UNICODE_TEXT, encoding="gzip")
+        raw = self.call_echo(UNICODE_TEXT, encoding="GZip")
+        self.tearDown()
+        self.assertIn(b"415", raw.split(b"\r\n")[0])
+
+        raw = self.call_echo(
+            UNICODE_TEXT, encoding="gzip", handler=LimitedHandler
+        )
         self.assertIn(b"200", raw.split(b"\r\n")[0])
 
         answer = json.loads(response_body(raw))
