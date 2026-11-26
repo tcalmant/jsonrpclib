@@ -183,6 +183,42 @@ class RequestLimitsTests(unittest.TestCase):
                     else:
                         self.assertEqual(-32600, response["error"]["code"])
 
+        # A system.multicall can't be nested in a batch nor in another one:
+        # each level being bounded, their calls would multiply
+        ping = {"methodName": "ping", "params": []}
+        nested = {"methodName": "system.multicall", "params": [[ping]]}
+        batch = [
+            {"jsonrpc": "2.0", "id": 1, "method": "ping"},
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "system.multicall",
+                "params": [[ping]],
+            },
+        ]
+        response = json.loads(dispatcher._marshaled_dispatch(json.dumps(batch)))
+        self.assertEqual("pong", response[0]["result"])
+        self.assertEqual(-32600, response[1]["error"]["code"])
+        self.assertEqual(2, response[1]["id"])
+
+        # Neither run nor answered as a notification
+        del batch[1]["id"]
+        response = json.loads(dispatcher._marshaled_dispatch(json.dumps(batch)))
+        self.assertEqual(1, len(response))
+        self.assertEqual("pong", response[0]["result"])
+
+        multicall = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "system.multicall",
+            "params": [[ping, nested]],
+        }
+        response = json.loads(
+            dispatcher._marshaled_dispatch(json.dumps(multicall))
+        )
+        self.assertEqual(["pong"], response["result"][0])
+        self.assertEqual(-32600, response["result"][1]["faultCode"])
+
     def test_request_id_type(self):
         """
         Tests that a request ID which can't be sent back (turned into an

@@ -358,6 +358,22 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
                     responses.append(result.dump())
                     continue
 
+                if req_entry["method"] == "system.multicall":
+                    # Each level is bounded by MAX_BATCH_SIZE: nested, they
+                    # would multiply the calls of the request. Not run, and
+                    # not answered if it is a notification.
+                    if req_entry.get("id") in (None, ""):
+                        continue
+                    responses.append(
+                        Fault(
+                            -32600,
+                            "system.multicall can't be in a batch.",
+                            rpcid=req_entry.get("id"),
+                            config=self.json_config,
+                        ).dump()
+                    )
+                    continue
+
                 # Call the method
                 resp_entry = self._marshaled_single_dispatch(
                     req_entry, dispatch_method
@@ -530,6 +546,16 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
         for call in call_list:
             method = call["methodName"]
             params = call["params"]
+            if method == "system.multicall":
+                # Bounded by MAX_BATCH_SIZE at each level: no nesting
+                results.append(
+                    {
+                        "faultCode": -32600,
+                        "faultString": "system.multicall can't be nested.",
+                    }
+                )
+                continue
+
             try:
                 result = self._dispatch(method, params)
             except xmlrpcserver.Fault as fault:
