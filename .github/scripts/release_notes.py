@@ -57,6 +57,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 #: The reStructuredText field holding the release date
 DATE_FIELD_PATTERN = re.compile(r"^:Release Date:\s*(.+?)\s*$", re.MULTILINE)
 
+#: Lines which start a new block rather than continue the previous one
+LINE_START_PATTERN = re.compile(r"([-*+]|\d+[.)])\s|[#|>]")
+
 #: Documentation of the release notes, on Read the Docs
 CHANGELOG_URL = (
     "https://jsonrpclib-pelix.readthedocs.io/en/latest/changelog.html"
@@ -158,6 +161,34 @@ def split_date(section):
     return match.group(1).strip(), body
 
 
+def unwrap(body):
+    """
+    Joins the lines of each paragraph and list item: GitHub renders a single
+    line break of a release body as a hard one, unlike Sphinx
+
+    :param body: Markdown text, wrapped at a fixed width
+    :return: The same text with one line per paragraph or list item
+    """
+    lines = []
+    in_code = False
+    joinable = False
+    for line in body.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            # Code blocks are kept as they are
+            in_code = not in_code
+        if in_code or not stripped or stripped.startswith("```"):
+            lines.append(line)
+            joinable = False
+            continue
+        if joinable and not LINE_START_PATTERN.match(stripped):
+            lines[-1] += " " + stripped
+        else:
+            lines.append(line)
+        joinable = not stripped.startswith(("#", "|"))
+    return "\n".join(lines)
+
+
 def main():
     """
     Script entry point
@@ -208,23 +239,24 @@ def main():
         "Released on {0}. The complete release notes are available on "
         "[Read the Docs]({1}).".format(date, CHANGELOG_URL)
     )
-    notes = "\n".join(
-        (
-            header,
-            "",
-            body,
-            "",
-            VERIFICATION_FOOTER.format(
-                repository=args.repository, tag=tag
-            ).strip(),
-            "",
+    notes = unwrap(
+        "\n".join(
+            (
+                header,
+                "",
+                body,
+                "",
+                VERIFICATION_FOOTER.format(
+                    repository=args.repository, tag=tag
+                ).strip(),
+            )
         )
     )
 
     if args.output:
-        pathlib.Path(args.output).write_text(notes, encoding="utf-8")
+        pathlib.Path(args.output).write_text(notes + "\n", encoding="utf-8")
     else:
-        sys.stdout.write(notes)
+        sys.stdout.write(notes + "\n")
     return 0
 
 
