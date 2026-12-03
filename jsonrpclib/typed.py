@@ -108,6 +108,10 @@ if contextvars is not None:
     # Config.allow_private_attributes), set by convert() and convert_params()
     _PRIVATE = contextvars.ContextVar("jsonrpclib_private", default=False)
 
+    # Quote the messages of the exceptions raised by server code (see
+    # Config.send_exception_details), set by convert_params()
+    _DETAILS = contextvars.ContextVar("jsonrpclib_details", default=False)
+
     # Conversions left to the current call (a one-item list), set by convert()
     # and convert_params()
     _BUDGET = contextvars.ContextVar("jsonrpclib_budget", default=None)
@@ -689,9 +693,15 @@ def _build_dataclass(value, target, path, restore=False):
     kwargs, restored = _dataclass_kwargs(value, target, path, restore)
     try:
         result = target(**kwargs)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as ex:
         # Raised by __post_init__: its message may quote the value
-        raise ConversionError(path, "rejected by {0}".format(_name(target)))
+        _logger.warning(
+            "%s refused the value of %s: %r",
+            _name(target),
+            path,
+            _key(str(ex), MAX_ECHOED_MESSAGE_SIZE),
+        )
+        raise _rejected(path, "rejected by {0}".format(_name(target)), ex)
 
     for name, item in restored.items():
         # Works with frozen dataclasses too
@@ -1037,6 +1047,18 @@ def _find_converter(target):
     return None
 
 
+def _rejected(path, reason, ex):
+    """
+    Prepares the error of a value refused by server code (a converter, a
+    __post_init__): its message is only quoted when explicitly allowed
+    """
+    if contextvars is not None and _DETAILS.get():
+        reason += " ({0}: {1})".format(
+            type(ex).__name__, _key(str(ex), MAX_ECHOED_MESSAGE_SIZE)
+        )
+    return ConversionError(path, reason)
+
+
 def _call_converter(converter, value, target, path):
     """
     Calls a converter registered in Config.converters
@@ -1052,7 +1074,7 @@ def _call_converter(converter, value, target, path):
         if ex.path.startswith(("value.", "value[")):
             sub_path = ex.path[len("value") :]
         raise ConversionError(path + sub_path, ex.reason)
-    except (TypeError, ValueError, LookupError, AttributeError):
+    except (TypeError, ValueError, LookupError, AttributeError) as ex:
         # Usual errors on an unexpected value; the message may quote it.
         # Logged with its trace, in case it is a bug of the converter
         _logger.warning(
@@ -1061,8 +1083,8 @@ def _call_converter(converter, value, target, path):
             path,
             exc_info=True,
         )
-        raise ConversionError(
-            path, "rejected by the converter of {0}".format(_name(target))
+        raise _rejected(
+            path, "rejected by the converter of {0}".format(_name(target)), ex
         )
 
     expected = typing.get_origin(target) or target
@@ -1080,7 +1102,12 @@ def _call_converter(converter, value, target, path):
 
 
 def convert_params(
-    func, params, converters=None, loader=None, allow_private_attributes=None
+    func,
+    params,
+    converters=None,
+    loader=None,
+    allow_private_attributes=None,
+    send_exception_details=None,
 ):
     """
     Converts the parameters of a call to the types annotated on the function.
@@ -1098,11 +1125,24 @@ def convert_params(
                    no annotation rules (None if already applied)
     :param allow_private_attributes: Accept the dataclass fields whose name
                                      starts with an underscore (see convert())
+    :param send_exception_details: Quote the messages of the exceptions
+                                   raised by the converters and the
+                                   __post_init__ methods (see
+                                   Config.send_exception_details)
     :return: The converted parameters, in the same form; only class-translated
              if the annotations of the function can't be resolved
     :raise ConversionError: A parameter doesn't match its annotation, or the
                             parameters don't match the signature
     """
+    if send_exception_details is not None and contextvars is not None:
+        token = _DETAILS.set(send_exception_details)
+        try:
+            return convert_params(
+                func, params, converters, loader, allow_private_attributes
+            )
+        finally:
+            _DETAILS.reset(token)
+
     if allow_private_attributes is not None and contextvars is not None:
         token = _PRIVATE.set(allow_private_attributes)
         try:

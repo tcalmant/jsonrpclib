@@ -84,7 +84,22 @@ def _loader(config):
     """
     Prepares the deferred class translation of a call
     """
-    return lambda value: jsonclass.load(value, config.classes, config)
+
+    def load(value):
+        try:
+            return jsonclass.load(value, config.classes, config)
+        except jsonclass.TranslationError:
+            raise
+        except Exception as ex:
+            if not config.send_exception_details:
+                raise
+            # Explicitly allowed: quoted like the other server exceptions,
+            # instead of being only logged
+            raise jsonclass.TranslationError(
+                "{0}: {1}".format(type(ex).__name__, ex)
+            )
+
+    return load
 
 
 def _invalid_params_fault(ex, config):
@@ -893,6 +908,7 @@ class SimpleJSONRPCDispatcher(SimpleXMLRPCDispatcher, object):
                         config.converters,
                         loader,
                         config.allow_private_attributes,
+                        config.send_exception_details,
                     )
                 except typed.ConversionError as ex:
                     # The message names the parameter, not its value

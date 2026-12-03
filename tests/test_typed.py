@@ -13,6 +13,7 @@ import asyncio
 import enum
 import functools
 import inspect
+import itertools
 import json
 import logging
 import socket
@@ -728,7 +729,8 @@ class DispatcherTests(unittest.TestCase):
     def test_constructor_errors_not_quoted(self):
         """
         The text of an exception raised by a constructor goes to the logs, not
-        to the peer, unlike the errors of the class translation itself
+        to the peer, unlike the errors of the class translation itself, unless
+        the details are explicitly allowed
         """
 
         class Leaky(object):
@@ -740,8 +742,13 @@ class DispatcherTests(unittest.TestCase):
             def __init__(self, value):
                 raise TypeError("secret")
 
-        for use_annotations in (False, True):
-            config = jsonrpclib.config.Config(use_annotations=use_annotations)
+        for use_annotations, details in itertools.product(
+            (False, True), (False, True)
+        ):
+            config = jsonrpclib.config.Config(
+                use_annotations=use_annotations,
+                send_exception_details=details,
+            )
             config.classes.add(Leaky)
             config.classes.add(LeakyType)
             dispatcher = SimpleJSONRPCDispatcher(config=config)
@@ -755,7 +762,9 @@ class DispatcherTests(unittest.TestCase):
                         "params": [{"__jsonclass__": [name, [1]]}, 2],
                     }
                 )
-                with self.subTest(annotations=use_annotations, name=name):
+                with self.subTest(
+                    annotations=use_annotations, details=details, name=name
+                ):
                     with self.assertLogs("jsonrpclib", "DEBUG") as logs:
                         answer = dispatcher._marshaled_dispatch(request)
                         logging.getLogger("jsonrpclib").debug("end")
@@ -764,10 +773,40 @@ class DispatcherTests(unittest.TestCase):
                         "LeakyType": "Error instantiating LeakyType",
                     }
                     self.assertIn(expected.get(name, "not registered"), answer)
-                    self.assertNotIn("secret", answer)
-                    self.assertEqual(
-                        "secret" in "".join(logs.output), name != "Unknown"
-                    )
+                    quoted = details and name != "Unknown"
+                    self.assertEqual("secret" in answer, quoted)
+                    if not details:
+                        self.assertEqual(
+                            "secret" in "".join(logs.output),
+                            name != "Unknown",
+                        )
+
+        # Same for a converter and a __post_init__ refusing a value
+        for converter, details in itertools.product(
+            (False, True), (False, True)
+        ):
+            config = jsonrpclib.config.Config(
+                use_annotations=True, send_exception_details=details
+            )
+            if converter:
+                # Raises the ValueError itself (restoring() would convert it)
+                config.converters[Counter] = lambda value: Counter(**value)
+            dispatcher = SimpleJSONRPCDispatcher(config=config)
+            dispatcher.register_function(count)
+            request = json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "count",
+                    "params": [{"name": ""}],
+                }
+            )
+            with self.subTest(converter=converter, details=details):
+                with self.assertLogs("jsonrpclib", "WARNING") as logs:
+                    answer = dispatcher._marshaled_dispatch(request)
+                self.assertIn("-32602", answer)
+                self.assertEqual("empty name" in answer, details)
+                self.assertIn("empty name", "".join(logs.output))
 
     def test_deep_nesting_log(self):
         """A value nested by the peer beyond the stack logs a single line"""

@@ -209,8 +209,10 @@ a list of `Point` objects. A call with `[[{"x": "1"}]]` is refused with an
 `Invalid params` error (`-32602`) naming the faulty value, here `points[0].x`.
 Error messages of the conversion don't quote the values sent by the peer; the
 message of a class translation failure may, bounded to 96 characters. The
-message of an exception raised by the constructor of a class (or by a
-converter) is not sent: only its type, the message goes to the logs.
+message of an exception raised by the constructor of a class, its
+`__post_init__` or a converter is not sent: the message goes to the logs.
+With `Config(send_exception_details=True)`, meant for debugging, it is sent
+too, with the type of the exception, bounded to 96 characters.
 
 Annotations are resolved with `typing.get_type_hints()`, so
 `from __future__ import annotations` and string annotations are supported.

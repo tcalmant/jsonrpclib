@@ -56,7 +56,10 @@ The entries below only describe what is specific to 1.3.
   containers, `Optional`, `Union`, `Literal`, strict primitives). The server
   chooses the class, not the peer; a mismatch is answered with `-32602`.
   With `use_jsonclass` too, the class translation is applied per call, once
-  the method is known. `Config.converters` registers a conversion per class,
+  the method is known. The message of an exception raised by the constructor
+  of a class, its `__post_init__` or a converter is only logged, and sent
+  only with `Config(send_exception_details=True)`.
+  `Config.converters` registers a conversion per class,
   and `jsonrpclib.typed.convert()` applies it on the client side. Parameters
   which don't bind to the signature are refused (a decorator declares its own
   in `__signature__`). A call converts at most ten times as many values and
