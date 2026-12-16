@@ -299,7 +299,7 @@ Supported annotations (an open list, see the tables of `jsonrpclib.typed`):
 | `int` | integers, not booleans nor floats nor strings |
 | `float` | floats and integers, not booleans |
 | `str` | strings |
-| `Decimal` | strings, integers and floats giving a finite decimal, of at most `typed.MAX_DECIMAL_DIGITS` digits and an exponent within `typed.MAX_DECIMAL_EXPONENT` (4300 each, `None` not accepted) |
+| `Decimal` | strings, integers and floats giving a finite decimal, of at most `typed.MAX_DECIMAL_DIGITS` digits and an exponent within `typed.MAX_DECIMAL_EXPONENT` (4300 each, `None` not accepted), and within `jsonclass.MAX_DECIMAL_EXPONENT` when it is lower |
 | `None` | `null` |
 | dataclass | an object with every required field and no unknown one (see below) |
 | `Enum` subclass | the value of one of its members; for a `Flag`, a combination of the values of its members |

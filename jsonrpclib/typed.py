@@ -374,8 +374,13 @@ def _convert_decimal(value, target, path):
 
     if not result.is_finite():
         raise ConversionError(path, "decimal must be finite")
+
+    # The bound of jsonclass applies too, when it is set lower
+    max_exponent = MAX_DECIMAL_EXPONENT
+    if jsonclass.MAX_DECIMAL_EXPONENT is not None:
+        max_exponent = min(max_exponent, jsonclass.MAX_DECIMAL_EXPONENT)
     if (
-        abs(result.adjusted()) > MAX_DECIMAL_EXPONENT
+        abs(result.adjusted()) > max_exponent
         or len(result.as_tuple().digits) > MAX_DECIMAL_DIGITS
     ):
         raise ConversionError(path, "decimal out of bounds")

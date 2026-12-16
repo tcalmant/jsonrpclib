@@ -384,6 +384,16 @@ class ConvertTests(unittest.TestCase):
                     convert(value, target)
                 self.assertEqual(ctx.exception.path, path)
 
+        # A lower bound set on jsonclass applies to the annotations too
+        self.assertEqual(convert("1e20", Decimal), Decimal("1e20"))
+        bound = jsonclass.MAX_DECIMAL_EXPONENT
+        jsonclass.MAX_DECIMAL_EXPONENT = 10
+        try:
+            with self.assertRaises(ConversionError):
+                convert("1e20", Decimal)
+        finally:
+            jsonclass.MAX_DECIMAL_EXPONENT = bound
+
     def test_bounded_message(self):
         """Peer data is never echoed in full"""
         key = "k" * 1000

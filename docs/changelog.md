@@ -33,6 +33,9 @@ The entries below only describe what is specific to 1.3.
 - **Credentials in the URI.** `AsyncServerProxy` applies the check of 1.2.1:
   a URI whose password holds a raw `/`, `?` or `#` is refused with a
   `ValueError`, which no longer quotes the password.
+- **Decimal exponents.** The annotations ignored a
+  `jsonclass.MAX_DECIMAL_EXPONENT` set lower than 4300: the lower of the two
+  bounds applies.
 
 ### Changes
 
