@@ -956,6 +956,29 @@ class AioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             AsyncServerProxy("http://localhost/", headers={"X-A": "1\r\nB: 2"})
 
+        # The module constants are read when the proxy or server is created
+        aio = jsonrpclib.aio
+        saved = aio.MAX_REQUEST_SIZE, aio.MAX_RESPONSE_SIZE, aio.DEFAULT_TIMEOUT
+        aio.MAX_REQUEST_SIZE, aio.MAX_RESPONSE_SIZE = 10, 20
+        aio.DEFAULT_TIMEOUT = 3.0
+        try:
+            server = AsyncJSONRPCServer((HOST, 0))
+            self.assertEqual(
+                (server.max_request_size, server.timeout), (10, 3.0)
+            )
+            proxy = AsyncServerProxy("http://localhost/")
+            self.assertEqual(
+                (
+                    proxy._AsyncServerProxy__max_response_size,
+                    proxy._AsyncServerProxy__timeout,
+                ),
+                (20, 3.0),
+            )
+        finally:
+            aio.MAX_REQUEST_SIZE, aio.MAX_RESPONSE_SIZE, aio.DEFAULT_TIMEOUT = (
+                saved
+            )
+
         # Headers can't change the framing
         proxy = AsyncServerProxy(
             "http://localhost/",

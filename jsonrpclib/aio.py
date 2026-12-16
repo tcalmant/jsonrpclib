@@ -111,6 +111,10 @@ MAX_HEADER_SIZE = 64 * 1024
 # server side
 DEFAULT_TIMEOUT = 30.0
 
+# Default value of the arguments above: the module constant is read when the
+# proxy or server is created, so that setting it after the import applies
+_DEFAULT: Any = object()
+
 # Headers the client computes itself: overriding them would break the framing
 _READONLY_HEADERS = frozenset(
     ("content-length", "content-type", "transfer-encoding", "connection")
@@ -248,8 +252,8 @@ class AsyncServerProxy:
         headers: Optional[Dict[Any, Any]] = None,
         config: jsonrpclib.config.Config = jsonrpclib.config.DEFAULT,
         context: Optional["ssl.SSLContext"] = None,
-        timeout: Optional[float] = DEFAULT_TIMEOUT,
-        max_response_size: Optional[int] = MAX_RESPONSE_SIZE,
+        timeout: Optional[float] = _DEFAULT,
+        max_response_size: Optional[int] = _DEFAULT,
         encoding: Optional[str] = None,
         retry_on_disconnect: bool = False,
     ) -> None:
@@ -277,8 +281,12 @@ class AsyncServerProxy:
         self._config = config
         self.__version = version or config.version
         self.__encoding = encoding
-        self.__timeout = timeout
-        self.__max_response_size = max_response_size
+        self.__timeout = DEFAULT_TIMEOUT if timeout is _DEFAULT else timeout
+        self.__max_response_size = (
+            MAX_RESPONSE_SIZE
+            if max_response_size is _DEFAULT
+            else max_response_size
+        )
         self.__retry_on_disconnect = retry_on_disconnect
 
         split = urlsplit(uri)
@@ -886,8 +894,8 @@ class AsyncJSONRPCServer(AsyncJSONRPCDispatcher):
         encoding: Optional[str] = None,
         config: jsonrpclib.config.Config = jsonrpclib.config.DEFAULT,
         ssl_context: Optional["ssl.SSLContext"] = None,
-        max_request_size: Optional[int] = MAX_REQUEST_SIZE,
-        timeout: Optional[float] = DEFAULT_TIMEOUT,
+        max_request_size: Optional[int] = _DEFAULT,
+        timeout: Optional[float] = _DEFAULT,
         keep_alive: bool = True,
         dispatch_method: Optional[_DispatchMethod] = None,
     ) -> None:
@@ -911,8 +919,12 @@ class AsyncJSONRPCServer(AsyncJSONRPCDispatcher):
         super().__init__(encoding, config)
         self.addr = addr
         self.ssl_context = ssl_context
-        self.max_request_size = max_request_size
-        self.timeout = timeout
+        self.max_request_size = (
+            MAX_REQUEST_SIZE
+            if max_request_size is _DEFAULT
+            else max_request_size
+        )
+        self.timeout = DEFAULT_TIMEOUT if timeout is _DEFAULT else timeout
         self.keep_alive = keep_alive
         self.dispatch_method = dispatch_method
         self._server: Optional["asyncio.base_events.Server"] = None

@@ -36,6 +36,10 @@ The entries below only describe what is specific to 1.3.
 - **Decimal exponents.** The annotations ignored a
   `jsonclass.MAX_DECIMAL_EXPONENT` set lower than 4300: the lower of the two
   bounds applies.
+- **asyncio settings.** `jsonrpclib.aio.MAX_REQUEST_SIZE`,
+  `MAX_RESPONSE_SIZE` and `DEFAULT_TIMEOUT` were read when the module was
+  imported: setting them afterwards was silently ignored. They are now read
+  when the server or the proxy is created.
 
 ### Changes
 

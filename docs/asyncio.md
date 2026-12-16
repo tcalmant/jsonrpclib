@@ -37,11 +37,15 @@ arguments of `ServerProxy`, plus:
 
 - `context`: the `ssl.SSLContext` to use with `https://` URIs (by default,
   `ssl.create_default_context()`);
-- `timeout`: the maximum duration of a call in seconds (30 by default, `None`
-  for no limit). A call which takes longer raises `asyncio.TimeoutError`;
-- `max_response_size`: the maximum size of a response body, in bytes (10 MiB by
-  default, `0` or `None` for no limit). A larger response raises a
-  `ProtocolError`, and so does a truncated or malformed body.
+- `timeout`: the maximum duration of a call in seconds (by default
+  `jsonrpclib.aio.DEFAULT_TIMEOUT`, 30, `None` for no limit). A call which
+  takes longer raises `asyncio.TimeoutError`;
+- `max_response_size`: the maximum size of a response body, in bytes (by
+  default `jsonrpclib.aio.MAX_RESPONSE_SIZE`, 10 MiB, `0` or `None` for no
+  limit). A larger response raises a `ProtocolError`, and so does a
+  truncated or malformed body.
+
+The module constants are read when the proxy is created.
 
 Calls made through a proxy are sent one at a time, over a single kept-alive
 HTTP/1.1 connection: use one proxy per concurrent flow of calls. A response
@@ -99,12 +103,14 @@ The constructor accepts the `encoding` and `config` arguments of
 `SimpleJSONRPCServer`, plus:
 
 - `ssl_context`: an `ssl.SSLContext` to serve HTTPS;
-- `max_request_size`: the maximum size of a request body, in bytes (10 MiB by
-  default, `0` or `None` for no limit). A larger request gets a `413` response
-  without being read;
+- `max_request_size`: the maximum size of a request body, in bytes (by
+  default `jsonrpclib.aio.MAX_REQUEST_SIZE`, 10 MiB, read when the server is
+  created, `0` or `None` for no limit). A larger request gets a `413`
+  response without being read;
 - `timeout`: the maximum wait for each read from a client, and for the client
-  to take each response, in seconds (30 by default), which is also the idle
-  time of a kept-alive connection;
+  to take each response, in seconds (by default
+  `jsonrpclib.aio.DEFAULT_TIMEOUT`, 30, read when the server is created),
+  which is also the idle time of a kept-alive connection;
 - `keep_alive`: set it to `False` to close each connection after a response;
 - `dispatch_method`: a callable `(method_name, params)` replacing the method
   lookup, as the `dispatch_method` argument of `_marshaled_dispatch()`. It may
