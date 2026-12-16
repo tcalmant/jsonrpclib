@@ -679,15 +679,17 @@ class DispatcherTests(unittest.TestCase):
 
     def test_conversion_budget(self):
         """
-        A recursive union is refused once its conversions exceed a budget
-        proportional to the size of the call, not computed for minutes
+        A recursive union tries each member once per value (its failures are
+        remembered) and stays within a budget proportional to the size of
+        the call, not computed for minutes
         """
         dispatcher = self.make_dispatcher()
         # A balanced tree of 4095 nodes, then chains with an invalid leaf
         for leaf, depth, expected in (
             (1, 11, "ok"),
             ("bad", 3, "matches no type"),
-            ("bad", 30, "too complex"),
+            # Retried at each level, 2^30 attempts without the memory
+            ("bad", 30, "matches no type"),
         ):
             node = leaf
             for _ in range(depth):

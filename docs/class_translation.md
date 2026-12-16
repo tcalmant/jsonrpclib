@@ -333,8 +333,9 @@ declared order and keeps the first which accepts the value.
 A call converts at most ten times as many values and keys as its parameters
 hold (plus 100), members tried by a union and values given to class
 translation included: beyond, its parameters are refused as `too complex`. A
-recursive union retries each failed member at every level, which would
-otherwise cost a time exponential in the depth of the value.
+union tries each of its members at most once per value during a call: a
+recursive union would otherwise retry the failed members at every level, in
+a time exponential in the depth of the value.
 A set built from peer data can be filled with items whose hashes collide
 (integers, tuples, frozen dataclasses, `Decimal`), and then takes a time
 quadratic in its size to build: Python only randomizes the hashes of `str`

@@ -300,13 +300,14 @@ def _budget(value):
     costs 2^depth on recursive unions.
 
     :param value: The value or the parameters to convert
-    :return: The budget, as a one-item list
+    :return: A [budget, failures] list: the conversions left, and the
+             (value id, union member id) pairs which already failed
     """
     # Each value is converted once per annotation trying it: once per member
     # of a union, the failing ones stopping near its top. 10 leaves room for
     # unions of a few members at each level. The fixed part, for the smallest
     # calls, is paid by each call of a batch: kept small.
-    return [10 * _size(value) + 100]
+    return [10 * _size(value) + 100, {}]
 
 
 def _mismatch(value, target, path):
@@ -491,16 +492,35 @@ def _convert_dict(value, target, args, path):
     }
 
 
+def _try_member(value, member, path):
+    """
+    Converts a value to a member of a union, unless that already failed in
+    the current call: a recursive union would retry each member at each
+    level, in a time exponential in the depth
+
+    :return: A (converted, result) tuple
+    """
+    failures = _BUDGET.get()[1]
+    key = (id(value), id(member))
+    if key in failures:
+        return False, None
+    try:
+        return True, convert(value, member, path)
+    except ConversionError:
+        # Keeps the value alive: its id can't be reused during the call
+        failures[key] = value
+        return False, None
+
+
 def _convert_union(value, target, args, path):
     if _is_jsonclass(value) and _loader_active():
         # The members building their class from the entry go first, then
         # jsonclass translates it once for the others
         consumers = [member for member in args if _consumes_jsonclass(member)]
         for member in consumers:
-            try:
-                return convert(value, member, path)
-            except ConversionError:
-                pass
+            converted, result = _try_member(value, member, path)
+            if converted:
+                return result
         value = _load(value, path)
         args = [member for member in args if member not in consumers]
 
@@ -511,10 +531,9 @@ def _convert_union(value, target, args, path):
 
     # Then the first member accepting the value, in declaration order
     for member in args:
-        try:
-            return convert(value, member, path)
-        except ConversionError:
-            pass
+        converted, result = _try_member(value, member, path)
+        if converted:
+            return result
 
     if _BUDGET.get()[0] < 0:
         # Not to blame the value
