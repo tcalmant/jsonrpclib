@@ -41,24 +41,55 @@ def sleep(t):
         time.sleep(0.1)
 
 
+class Meeting(object):
+    """
+    Counts the calls running at the same time: a call waits for the others,
+    so that a check of the concurrency doesn't depend on the load of the host
+    """
+
+    def __init__(self):
+        self.__condition = threading.Condition()
+        self.__active = 0
+        self.peak = 0
+
+    def meet(self, count, timeout):
+        """
+        Waits until count calls run at the same time, or for timeout seconds
+
+        :param count: Number of calls to wait for
+        :param timeout: Maximum wait, in seconds
+        """
+        deadline = time.time() + timeout
+        with self.__condition:
+            self.__active += 1
+            self.peak = max(self.peak, self.__active)
+            self.__condition.notify_all()
+            # On the peak, not the active calls: the first ones leaving
+            # mustn't keep the others waiting
+            while self.peak < count and time.time() < deadline:
+                self.__condition.wait(deadline - time.time())
+            self.__active -= 1
+
+
 class PooledServerTests(unittest.TestCase):
     """
     These tests verify that the pooled server works correctly
     """
 
-    def test_default_pool(self, pool=None, max_time=3):
+    def test_default_pool(self, pool=None, concurrent=5):
         """
         Tests the given or the default pool
 
         :param pool: Thread pool to use
-        :param max_time: Max time the sleep test should take
+        :param concurrent: Number of calls the pool must run at the same time
         """
         host_address = socket.gethostbyname("localhost")
 
         # Setup server
+        meeting = Meeting()
         server = PooledJSONRPCServer((host_address, 0), thread_pool=pool)
         server.register_function(add)
-        server.register_function(sleep)
+        server.register_function(meeting.meet, "meet")
 
         # Serve in a thread
         thread = threading.Thread(target=server.serve_forever)
@@ -79,21 +110,25 @@ class PooledServerTests(unittest.TestCase):
                 result = client.add(rand1, rand2)
                 self.assertEqual(result, rand1 + rand2)
 
-            # Check pauses (using different clients)
-            threads = [
+            # Five calls from different clients: they meet if the pool runs
+            # them at the same time. The wait only expires when they can't
+            # (a short one for a sequential pool).
+            timeout = 30 if concurrent > 1 else 0.2
+            # Not a method of the proxy as target: Python 2.7 tests its truth,
+            # which is a remote call
+            clients = [
                 threading.Thread(
-                    target=ServerProxy(target_url).sleep, args=(1,)
+                    target=lambda proxy: proxy.meet(5, timeout),
+                    args=(ServerProxy(target_url),),
                 )
                 for _ in range(5)
             ]
-            start_time = time.time()
-            for thread in threads:
-                thread.start()
+            for client_thread in clients:
+                client_thread.start()
 
-            for thread in threads:
-                thread.join()
-            end_time = time.time()
-            self.assertLessEqual(end_time - start_time, max_time)
+            for client_thread in clients:
+                client_thread.join()
+            self.assertEqual(meeting.peak, concurrent)
         finally:
             # Close server
             server.shutdown()
@@ -119,7 +154,7 @@ class PooledServerTests(unittest.TestCase):
         pool = ThreadPool(1, 1)
         pool.start()
         try:
-            self.test_default_pool(pool, 6)
+            self.test_default_pool(pool, 1)
         finally:
             pool.stop()
 
