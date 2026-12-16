@@ -155,6 +155,24 @@ def _redacted_host(host):
     return "{0}:***@{1}".format(credentials.partition(":")[0], address)
 
 
+def _check_uri(parts):
+    """
+    Refuses a URI whose port is not a number, without quoting it: a password
+    holding a raw "/", "#" or "?" ends the network location early, its first
+    part is then read as the port
+
+    :param parts: The result of urlparse() or urlsplit()
+    :raise ValueError: Invalid URI
+    """
+    try:
+        parts.port
+    except ValueError:
+        raise ValueError(
+            "Invalid port in the URI: the special characters of the "
+            "credentials must be percent-encoded"
+        )
+
+
 class TransportError(ProtocolError):
     """
     Transport error: a specialized protocol error
@@ -684,15 +702,7 @@ class ServerProxy(XMLServerProxy):
         self.__version = version or config.version
 
         su = urlparse(uri)
-        try:
-            su.port
-        except ValueError:
-            # Not quoted: a password holding a raw "/", "#" or "?" ends the
-            # network location early, its first part is then read as the port
-            raise ValueError(
-                "Invalid port in the URI: the special characters of the "
-                "credentials must be percent-encoded"
-            )
+        _check_uri(su)
         schema = su.scheme
         self.__host = su.netloc
         self.__handler = su.path

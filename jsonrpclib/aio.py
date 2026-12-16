@@ -64,6 +64,7 @@ from jsonrpclib.jsonrpc import (
     MultiCallIterator,
     TransportError,
     _batch_responses,
+    _check_uri,
     _Method,
     _Notify,
 )
@@ -287,6 +288,7 @@ class AsyncServerProxy:
                 split.scheme,
             )
             raise IOError("Unsupported JSON-RPC protocol.")
+        _check_uri(split)
 
         if split.scheme == "https":
             if ssl is None:

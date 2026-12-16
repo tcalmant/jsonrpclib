@@ -15,6 +15,14 @@ import threading
 from jsonrpclib.SimpleJSONRPCServer import SimpleJSONRPCServer
 from jsonrpclib.utils import to_bytes
 
+# URIs whose password holds a raw special character: its first part is read
+# as the port
+INVALID_CREDENTIALS_URIS = (
+    "http://rpcuser:S3cr/etPass@localhost/",
+    "http://rpcuser:S3cr?etPass@localhost/",
+    "http://rpcuser:S3cr#etPass@localhost/",
+)
+
 # ------------------------------------------------------------------------------
 
 

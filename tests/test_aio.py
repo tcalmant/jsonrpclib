@@ -35,6 +35,7 @@ import jsonrpclib.SimpleJSONRPCServer as server_module
 from jsonrpclib import ServerProxy
 from jsonrpclib.jsonrpc import ProtocolError, TransportError
 from jsonrpclib.SimpleJSONRPCServer import SimpleJSONRPCServer
+from tests.utilities import INVALID_CREDENTIALS_URIS
 
 # ------------------------------------------------------------------------------
 
@@ -947,6 +948,11 @@ class AioTests(unittest.TestCase):
         """
         with self.assertRaises(IOError):
             AsyncServerProxy("ftp://localhost/")
+        for uri in INVALID_CREDENTIALS_URIS:
+            with self.subTest(uri=uri):
+                with self.assertRaises(ValueError) as ctx:
+                    AsyncServerProxy(uri)
+                self.assertNotIn("S3cr", str(ctx.exception))
         with self.assertRaises(ValueError):
             AsyncServerProxy("http://localhost/", headers={"X-A": "1\r\nB: 2"})
 

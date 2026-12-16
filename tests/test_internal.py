@@ -23,7 +23,11 @@ import unittest
 import jsonrpclib
 
 # Tests utilities
-from tests.utilities import UtilityServer, sub_test
+from tests.utilities import (
+    INVALID_CREDENTIALS_URIS,
+    UtilityServer,
+    sub_test,
+)
 
 # ------------------------------------------------------------------------------
 
@@ -422,13 +426,15 @@ class ClientSafetyTests(unittest.TestCase):
         finally:
             server.stop()
 
-        # A raw "/" in the password makes the URI invalid
-        try:
-            jsonrpclib.ServerProxy("http://rpcuser:S3cr/etPass@localhost/")
-        except ValueError as ex:
-            self.assertNotIn("S3cr", str(ex))
-        else:
-            self.fail("Invalid URI accepted")
+        # A raw "/", "#" or "?" in the password makes the URI invalid
+        for uri in INVALID_CREDENTIALS_URIS:
+            with sub_test(self, uri=uri):
+                try:
+                    jsonrpclib.ServerProxy(uri)
+                except ValueError as ex:
+                    self.assertNotIn("S3cr", str(ex))
+                else:
+                    self.fail("Invalid URI accepted")
 
     def test_non_finite_numbers(self):
         """

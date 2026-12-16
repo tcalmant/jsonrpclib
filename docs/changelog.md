@@ -30,6 +30,9 @@ The entries below only describe what is specific to 1.3.
   read in pieces (chunked, or sent slowly) as a separate object: a response
   in one-byte chunks cost about 85 times `max_response_size` in memory. The
   body is now read into a single buffer.
+- **Credentials in the URI.** `AsyncServerProxy` applies the check of 1.2.1:
+  a URI whose password holds a raw `/`, `?` or `#` is refused with a
+  `ValueError`, which no longer quotes the password.
 
 ### Changes
 
