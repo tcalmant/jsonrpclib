@@ -451,6 +451,30 @@ class SerializationTests(unittest.TestCase):
         result = load(serialized, config=self.config)
         self.assertListEqual(data, result)
 
+        # A flag only accepts the combinations of its members, and builds a
+        # bounded number of them: the class keeps each one forever
+        if getattr(enum, "Flag", None) is None:
+            return
+        wide = enum.Flag(
+            "Wide", [("B{0}".format(i), 1 << i) for i in range(16)]
+        )
+        self.config.classes.add(wide)
+        for value in range(1, 1000):
+            payload = {"__jsonclass__": ["Wide", [value]]}
+            try:
+                self.assertEqual(load(payload, config=self.config).value, value)
+            except TranslationError:
+                pass
+        self.assertLessEqual(
+            len(wide._value2member_map_),
+            16 + jsonrpclib.jsonclass.MAX_FLAG_COMBINATIONS,
+        )
+        for params in ([1 << 16], [-1], [True], [1, 2], {"value": 1}):
+            payload = {"__jsonclass__": ["Wide", params]}
+            self.assertRaises(
+                TranslationError, load, payload, config=self.config
+            )
+
     def test_decimal(self):
         """
         Tests the serialization of decimal.Decimal

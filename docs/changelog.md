@@ -28,9 +28,12 @@ The entries below only describe what is specific to 1.3.
   value: within the conversion budget, a request of a few dozen kilobytes
   cost seconds of CPU, the time growing with the square of its size. A union
   now tries each member at most once per value during a call.
-- **Flags.** With `use_annotations`, a `Flag` or `IntFlag` parameter only
-  accepts the combinations of the values of its members: the class kept a
-  new member for each other integer received, without limit.
+- **Flags.** The standard library keeps the object a `Flag` or `IntFlag`
+  class builds for each value, without limit. A flag, given as a parameter
+  with `use_annotations` or registered for `jsonclass`, now only accepts the
+  combinations of the values of its members, and builds at most
+  `jsonclass.MAX_FLAG_COMBINATIONS` (128) new ones: beyond, only the known
+  combinations are accepted.
 - **asyncio client memory.** `AsyncServerProxy` kept each part of a response
   read in pieces (chunked, or sent slowly) as a separate object: a response
   in one-byte chunks cost about 85 times `max_response_size` in memory. The

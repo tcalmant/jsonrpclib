@@ -317,12 +317,12 @@ enabled, is accepted for an annotated class: its content gives the fields of
 a dataclass (constructor arguments by name or by position, and the
 attributes at the top level), or the value of an `Enum` or a `Decimal`.
 
-An `IntFlag` keeps the bits which match none of its members, and the
-standard library caches the object it creates for each distinct value, for
-the life of the process: a peer sending many distinct integers makes the
-server memory grow. Declare such a class with `boundary=STRICT` (refused) or
-`boundary=CONFORM` (unknown bits dropped), Python 3.11+, when the peer is not
-trusted. The same applies to an `IntFlag` registered for `jsonclass`.
+The standard library keeps the object a `Flag` or `IntFlag` class builds for
+each combination of its members, for the life of the process. A flag, given
+as a parameter or registered for `jsonclass`, therefore only accepts a
+combination of the values of its members, and builds at most
+`jsonclass.MAX_FLAG_COMBINATIONS` (128, `None` for unlimited) combinations
+which it doesn't know yet: beyond, only the known ones are accepted.
 
 Builtin generics (`list[Point]`, Python 3.9+) and `X | Y` unions (3.10+) work
 as their `typing` equivalents.

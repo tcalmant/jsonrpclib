@@ -384,6 +384,17 @@ class ConvertTests(unittest.TestCase):
                     convert(value, target)
                 self.assertEqual(ctx.exception.path, path)
 
+        # A flag builds a bounded number of combinations of its members
+        wide = enum.IntFlag("Wide", {"B%d" % i: 1 << i for i in range(16)})
+        for value in range(1, 1000):
+            try:
+                self.assertEqual(convert(value, wide), value)
+            except ConversionError:
+                pass
+        self.assertLessEqual(
+            len(wide._value2member_map_), 16 + jsonclass.MAX_FLAG_COMBINATIONS
+        )
+
         # A lower bound set on jsonclass applies to the annotations too
         self.assertEqual(convert("1e20", Decimal), Decimal("1e20"))
         bound = jsonclass.MAX_DECIMAL_EXPONENT

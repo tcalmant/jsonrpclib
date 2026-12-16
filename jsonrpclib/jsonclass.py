@@ -37,6 +37,14 @@ except ImportError:
     # Python < 3.7: utils.is_dataclass() is always False
     pass
 
+try:
+    import enum
+
+    _FLAG = getattr(enum, "Flag", None)
+except ImportError:
+    # Python 2.7 without the enum34 backport
+    _FLAG = None
+
 # Local package
 import jsonrpclib.config
 import jsonrpclib.jsonlib as jsonlib
@@ -65,6 +73,10 @@ INVALID_MODULE_CHARS = r"[^a-zA-Z0-9\_\.]"
 # conversion of 1e1000000 to an integer takes seconds (None means unlimited).
 # Same as the default limit of digits of integers since Python 3.11
 MAX_DECIMAL_EXPONENT = 4300
+
+# Maximum number of combinations of members a Flag class builds from received
+# values: the class keeps each of them for the life of the process
+MAX_FLAG_COMBINATIONS = 128
 
 # Logger of this module
 _logger = logging.getLogger(__name__)
@@ -135,6 +147,43 @@ def _check_decimal(value, config):
     ):
         # The Python implementation (2.7) converts the digits to an integer
         raise ValueError("Decimal of too many digits")
+
+
+def _is_flag_class(clazz):
+    """
+    Tells if a class is an enum.Flag (or IntFlag) class
+    """
+    return (
+        _FLAG is not None
+        and isinstance(clazz, type)
+        and issubclass(clazz, _FLAG)
+    )
+
+
+def _flag_allowed(clazz, value):
+    """
+    Tells if a Flag class can be given a value: only the combinations of its
+    members, within MAX_FLAG_COMBINATIONS new ones
+
+    :param clazz: A Flag class
+    :param value: The received value
+    :return: True if the class can build or return it
+    """
+    if type(value) is not int or value < 0:
+        return False
+
+    known = clazz._value2member_map_
+    if value in known:
+        return True
+
+    members = set(member.value for member in clazz.__members__.values())
+    mask = 0
+    for member in members:
+        mask |= member
+    return not value & ~mask and (
+        MAX_FLAG_COMBINATIONS is None
+        or len(known) - len(members) < MAX_FLAG_COMBINATIONS
+    )
 
 
 def _is_decimal_class(clazz):
@@ -533,6 +582,15 @@ def load(obj, classes=None, config=jsonrpclib.config.DEFAULT):
                 and len(value) > jsonlib.MAX_DIGITS + 16
             ):
                 raise TranslationError("Decimal of too many digits")
+
+    if _is_flag_class(json_class) and not (
+        isinstance(params, utils.ListType)
+        and len(params) == 1
+        and _flag_allowed(json_class, params[0])
+    ):
+        raise TranslationError(
+            "Invalid value of {0}".format(_quoted(json_class.__name__))
+        )
 
     try:
         if isinstance(params, utils.ListType):
