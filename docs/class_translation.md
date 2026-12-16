@@ -302,7 +302,7 @@ Supported annotations (an open list, see the tables of `jsonrpclib.typed`):
 | `Decimal` | strings, integers and floats giving a finite decimal, of at most `typed.MAX_DECIMAL_DIGITS` digits and an exponent within `typed.MAX_DECIMAL_EXPONENT` (4300 each, `None` not accepted) |
 | `None` | `null` |
 | dataclass | an object with every required field and no unknown one (see below) |
-| `Enum` subclass | the value of one of its members |
+| `Enum` subclass | the value of one of its members; for a `Flag`, a combination of the values of its members |
 | Pydantic model | anything its `model_validate()` accepts |
 | `List[X]`, `Set[X]`, `FrozenSet[X]` | an array of `X` (for a set, see below about hash collisions) |
 | `Tuple[X, ...]`, `Tuple[X, Y]` | an array of `X`, an array of exactly an `X` then an `Y` |

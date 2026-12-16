@@ -172,6 +172,11 @@ Pair = namedtuple("Pair", "a b")
 COLLIDING = [k * (2**61 - 1) for k in range(100)]
 
 
+class Perm(enum.IntFlag):
+    READ = 1
+    WRITE = 2
+
+
 class Color(enum.Enum):
     RED = "red"
     BLUE = "blue"
@@ -295,6 +300,7 @@ class ConvertTests(unittest.TestCase):
             (1, Union[str, float], 1.0),
             ("red", Literal["red", "blue"], "red"),
             ("blue", Color, Color.BLUE),
+            (3, Perm, Perm.READ | Perm.WRITE),
             ({"x": 1}, Point, Point(1, 0)),
             (Point(2, 3), Point, Point(2, 3)),
             ([{"x": 1, "y": 2}], List[Point], [Point(1, 2)]),
@@ -348,6 +354,10 @@ class ConvertTests(unittest.TestCase):
             ([], Union[int, str], "value"),
             (1, Literal[True], "value"),
             ("green", Color, "value"),
+            # A flag the class doesn't define: it would keep it forever
+            (4, Perm, "value"),
+            (-1, Perm, "value"),
+            (True, Perm, "value"),
             ({"y": 1}, Point, "value.x"),
             ({"x": 1, "z": 1}, Point, "value.z"),
             ({"x": "1"}, Point, "value.x"),

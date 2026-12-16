@@ -553,6 +553,17 @@ def _is_enum_class(target):
 
 
 def _convert_enum(value, target, path):
+    if issubclass(target, enum.Flag) and not (
+        type(value) is int and value in target._value2member_map_
+    ):
+        # The class keeps each new value it builds: only accept the
+        # combinations of its members
+        mask = 0
+        for member in target.__members__.values():
+            mask |= member.value
+        if type(value) is not int or value < 0 or value & ~mask:
+            raise ConversionError(path, "not a valid {0}".format(_name(target)))
+
     try:
         member = target(value)
     except (ValueError, TypeError):

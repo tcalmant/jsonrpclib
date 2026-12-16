@@ -23,6 +23,9 @@ The entries below only describe what is specific to 1.3.
   `typed.MAX_HASH_COLLISIONS` (64) distinct values of the same hash is
   refused (`-32602`): integer and `Decimal` hashes are not randomized, and
   building it took a time quadratic in its size.
+- **Flags.** With `use_annotations`, a `Flag` or `IntFlag` parameter only
+  accepts the combinations of the values of its members: the class kept a
+  new member for each other integer received, without limit.
 
 ### Changes
 
