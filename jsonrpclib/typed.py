@@ -136,6 +136,11 @@ MAX_ECHOED_MESSAGE_SIZE = 96
 MAX_DECIMAL_EXPONENT = 4300
 MAX_DECIMAL_DIGITS = 4300
 
+# Distinct values sharing a hash in a set or in the keys of a dictionary:
+# int and Decimal hashes are not randomized, so a peer can make building it
+# quadratic
+MAX_HASH_COLLISIONS = 64
+
 # ------------------------------------------------------------------------------
 
 
@@ -413,9 +418,27 @@ def _convert_list(value, target, args, path):
     ]
 
 
+def _check_hashes(items, path):
+    """
+    Refuses the items holding too many distinct values with the same hash
+
+    :raise TypeError: An item is unhashable
+    """
+    first = {}
+    collisions = 0
+    for item in items:
+        # Keyed by the hash itself: equal hashes don't collide in this dict
+        seen = first.setdefault(hash(item), item)
+        if seen is not item and seen != item:
+            collisions += 1
+            if collisions > MAX_HASH_COLLISIONS:
+                raise ConversionError(path, "too many hash collisions")
+
+
 def _convert_set(value, target, args, path):
     items = _convert_list(value, target, args, path)
     try:
+        _check_hashes(items, path)
         return target(items)
     except TypeError:
         raise ConversionError(path, "unhashable item")
@@ -449,13 +472,18 @@ def _convert_dict(value, target, args, path):
     if not isinstance(value, dict):
         raise _mismatch(value, dict, path)
     key_type, value_type = args if args else (typing.Any, typing.Any)
-    result = {}
+    items = []
     for key, item in value.items():
         item_path = "{0}.{1}".format(path, _key(key))
-        result[convert(key, key_type, item_path)] = convert(
-            item, value_type, item_path
-        )
-    return result
+        items.append((convert(key, key_type, item_path), item, item_path))
+    if key_type is not str:
+        # Received keys are strings, whose hashes are randomized: others
+        # come from a conversion
+        _check_hashes([key for key, _, _ in items], path)
+    return {
+        key: convert(item, value_type, item_path)
+        for key, item, item_path in items
+    }
 
 
 def _convert_union(value, target, args, path):

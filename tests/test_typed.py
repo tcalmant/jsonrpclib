@@ -168,6 +168,10 @@ class Wallet:
 Pair = namedtuple("Pair", "a b")
 
 
+# Distinct integers of the same hash (0)
+COLLIDING = [k * (2**61 - 1) for k in range(100)]
+
+
 class Color(enum.Enum):
     RED = "red"
     BLUE = "blue"
@@ -298,6 +302,9 @@ class ConvertTests(unittest.TestCase):
             ([1, "a"], tuple, (1, "a")),
             ([1, "a"], Tuple, (1, "a")),
             ([1, 1], Set[int], {1}),
+            # hash(-1) == hash(-2): a few collisions are accepted
+            ([-1, -2, -1], Set[int], {-1, -2}),
+            ({"1": 1, "1.0": 2}, Dict[Decimal, int], {Decimal(1): 2}),
         ):
             with self.subTest(value=value, target=target):
                 result = convert(value, target)
@@ -347,6 +354,10 @@ class ConvertTests(unittest.TestCase):
             ([[1]], Set[Any], "value"),
             ([{}], FrozenSet[Any], "value"),
             ([[1]], Union[Set[Any], int], "value"),
+            # Values of the same hash, built in quadratic time
+            (COLLIDING, Set[int], "value"),
+            (COLLIDING, FrozenSet[int], "value"),
+            ({str(k): 1 for k in COLLIDING}, Dict[Decimal, int], "value"),
             ("1e999999999", Decimal, "value"),
             ("-1e-999999999", Decimal, "value"),
             ("1" * 5000, Decimal, "value"),

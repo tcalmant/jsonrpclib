@@ -18,6 +18,11 @@ The entries below only describe what is specific to 1.3.
 - **Private attributes.** The fields of a dataclass whose name starts with an
   underscore are neither sent nor set, by name or by position, unless
   `Config(allow_private_attributes=True)`.
+- **Hash collisions.** With `use_annotations`, a set, or a dictionary whose
+  keys are converted to another type than `str`, holding more than
+  `typed.MAX_HASH_COLLISIONS` (64) distinct values of the same hash is
+  refused (`-32602`): integer and `Decimal` hashes are not randomized, and
+  building it took a time quadratic in its size.
 
 ### Changes
 

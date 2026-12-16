@@ -338,8 +338,9 @@ otherwise cost a time exponential in the depth of the value.
 A set built from peer data can be filled with items whose hashes collide
 (integers, tuples, frozen dataclasses, `Decimal`), and then takes a time
 quadratic in its size to build: Python only randomizes the hashes of `str`
-and `bytes`. Prefer `List` for the parameters of a method exposed to
-untrusted peers.
+and `bytes`. A set, or the converted keys of a dictionary, holding more than
+`typed.MAX_HASH_COLLISIONS` (64) distinct values of the same hash is
+therefore refused.
 Unsupported annotations, like `Callable`, raise a
 `jsonrpclib.typed.AnnotationError` (a `TypeError`) on the server: an internal
 error for the peer.
