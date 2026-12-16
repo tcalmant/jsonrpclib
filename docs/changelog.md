@@ -91,7 +91,8 @@ The entries below only describe what is specific to 1.3.
   {doc}`class_translation`.
 - Dataclasses are serialized as the dictionary of their fields, in the
   `__jsonclass__` entry with class translation, as a plain dictionary
-  otherwise.
+  otherwise. Without class translation, a value nested beyond the recursion
+  limit is given as is to the JSON library, as in 1.2.
 - Public entry points for other transports: `load_request()`,
   `unmarshaled_dispatch()`, `dump_response()` and `marshaled_dispatch()` on
   `SimpleJSONRPCDispatcher`, and their `async_` counterparts on the asyncio

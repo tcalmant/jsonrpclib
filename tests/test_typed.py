@@ -1133,6 +1133,18 @@ class SerializationTests(unittest.TestCase):
         )
         self.assertEqual(convert(request["params"][0], Shape), shape)
 
+        # Nested beyond the recursion limit: as deep as the JSON library goes
+        value = 1
+        for _ in range(sys.getrecursionlimit() + 100):
+            value = [value]
+        try:
+            expected = jsonrpclib.jdumps(value)
+        except (RecursionError, OverflowError):
+            # Refused by the JSON library itself (ujson: OverflowError)
+            expected = None
+        if expected is not None:
+            self.assertIn(expected, dumps([value], "m", config=config))
+
     def test_ignored_fields(self):
         """The ignore attribute and argument are honoured for dataclasses"""
         account = Account("me", "secret")

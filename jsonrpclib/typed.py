@@ -1287,7 +1287,12 @@ def dump(obj, ignore_attribute="_ignore", allow_private_attributes=False):
     """
     if dataclasses is None:
         return obj
-    return _dump(obj, ignore_attribute, set(), allow_private_attributes)
+    try:
+        return _dump(obj, ignore_attribute, set(), allow_private_attributes)
+    except RecursionError:
+        # Nested beyond the stack: the JSON library, which may go deeper,
+        # decides, as when jsonclass was disabled before 1.3
+        return obj
 
 
 def _dump(obj, ignore_attribute, visiting, private):
