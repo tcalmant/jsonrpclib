@@ -1,8 +1,9 @@
 # Security Policy
 
 `jsonrpclib-pelix` is a JSON-RPC 1.0/2.0 client and server library. The server
-side (`SimpleJSONRPCServer`, `PooledJSONRPCServer`, the CGI handler) is
-network-facing and, by design, unauthenticated. Security reports are taken
+side (`SimpleJSONRPCServer`, `PooledJSONRPCServer`, the CGI handler, and
+`AsyncJSONRPCServer` of `jsonrpclib.aio`) is network-facing and, by design,
+unauthenticated. Security reports are taken
 seriously and are welcome.
 
 ## Supported versions
@@ -129,8 +130,9 @@ exploitation technique against them is still worth reporting.
   those headers — including the requests made by other threads. If the block
   carries credentials, the other threads send them too. Use one `ServerProxy`
   per thread; the objects are cheap.
-- **The servers are unauthenticated.** `SimpleJSONRPCServer` and
-  `PooledJSONRPCServer` perform no authentication or authorization: any client
+- **The servers are unauthenticated.** `SimpleJSONRPCServer`,
+  `PooledJSONRPCServer` and `AsyncJSONRPCServer` perform no authentication or
+  authorization: any client
   that can reach the port can invoke any registered method. Expose them only on
   a trusted network or behind an authenticating reverse proxy, and prefer TLS
   (`SafeTransport` / an `ssl`-wrapped server socket)
@@ -138,6 +140,18 @@ exploitation technique against them is still worth reporting.
   each connection in a thread pool with no rate limiting. Requests are bounded
   (10 MiB, 30 seconds to arrive) but not their number: do not expose the
   server to untrusted clients
+- **No concurrency limit on the asyncio server.** `AsyncJSONRPCServer` accepts
+  any number of connections, each one holding up to `max_request_size` bytes
+  for `timeout` seconds. Its plain methods, the parsing of the requests and the
+  conversion of their parameters run on the event loop: a slow call delays
+  every client
+- **The conversion of parameters is bounded, not free.** With
+  `Config(use_annotations=True)`, the work done on a request is bounded by its
+  size, the hash collisions of its sets, the digits and exponents of its
+  decimals and the combinations of its flags (see the class translation
+  documentation), but a request of 10 MiB still costs seconds of CPU. A
+  Pydantic model validates the value itself, outside most of these limits: it
+  must bound its own fields (`max_length`, `allow_inf_nan=False`)
 
 ## Hardening guidance for deployments
 
@@ -150,15 +164,19 @@ exploitation technique against them is still worth reporting.
   `Config(send_exception_details=True)` sends the file paths, source lines and
   exception messages back to the caller: use it while developing, never on an
   exposed server
-- **Use TLS.** Wrap the server socket with `ssl`, and connect with `https://`
+- **Use TLS.** Wrap the server socket with `ssl` (`ssl_context` for
+  `AsyncJSONRPCServer`), and connect with `https://`
 - **Bound request size.** `MAX_REQUEST_SIZE` defaults to 10 MiB: lower it,
   or set `max_request_size` in a `SimpleJSONRPCRequestHandler` subclass (see
-  the README)
+  the README). For `AsyncJSONRPCServer`, use its `max_request_size` argument
+  or `jsonrpclib.aio.MAX_REQUEST_SIZE`; the batches are bounded by
+  `jsonrpclib.aio.MAX_BATCH_SIZE`
 - **Keep the checks against web pages.** A server listening on `localhost` is
   reachable from the browser of its user. Keep `allowed_content_types` and
   `allowed_origins` enabled, and set `allowed_hosts` against DNS rebinding
 - **Bound the client.** Set the `timeout` of `ServerProxy` when the server is
-  not trusted, and keep `max_response_size`
+  not trusted, and keep `max_response_size`; `AsyncServerProxy` has both
+  arguments too, with a timeout of 30 seconds by default
 - **Keep `allow_nan` and `allow_private_attributes` off.** `NaN` passes any
   comparison-based check, and private attributes hold internal state
 - **Keep servers on trusted networks**, or behind an authenticating proxy

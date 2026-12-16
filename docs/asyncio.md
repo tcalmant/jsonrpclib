@@ -77,6 +77,10 @@ awaited when it is awaitable.
 A plain (synchronous) function is called on the event loop: while it runs, the
 loop blocks and no other client is served. Register coroutine functions, or
 move blocking work to a thread with `loop.run_in_executor()`.
+Parsing a request, and converting its parameters with `use_annotations`, run
+on the loop too: a request of 10 MiB holding a list of integers costs a few
+seconds of conversion (see {doc}`class_translation` for its bounds). Lower
+`max_request_size` on a server exposed to untrusted clients.
 
 ```python
 import asyncio

@@ -111,9 +111,20 @@ MAX_HEADER_SIZE = 64 * 1024
 # server side
 DEFAULT_TIMEOUT = 30.0
 
-# Default value of the arguments above: the module constant is read when the
-# proxy or server is created, so that setting it after the import applies
-_DEFAULT: Any = object()
+
+class _ModuleDefault:
+    """
+    Default value of the arguments above: the module constant is read when
+    the proxy or server is created, so that setting it after the import
+    applies
+    """
+
+    def __repr__(self) -> str:
+        # Shown by help() and the documentation
+        return "<module default>"
+
+
+_DEFAULT: Any = _ModuleDefault()
 
 # Headers the client computes itself: overriding them would break the framing
 _READONLY_HEADERS = frozenset(
