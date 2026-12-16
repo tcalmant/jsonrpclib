@@ -65,16 +65,16 @@ from jsonrpclib.jsonrpc import (
     TransportError,
     _batch_responses,
     _check_uri,
+    _checked,
+    _invalid_response,
     _Method,
     _Notify,
+    _parse_response,
 )
 from jsonrpclib.protocol import (
     Fault,
     ProtocolError,
-    _check_response_id,
-    check_for_errors,
     dumps,
-    loads,
 )
 
 # ------------------------------------------------------------------------------
@@ -399,10 +399,7 @@ class AsyncServerProxy:
         if not response:
             # Only a notification goes unanswered
             raise ProtocolError("Empty response to a call.")
-        if self._config.check_response_id:
-            _check_response_id(response, rpcid)
-        check_for_errors(response)
-        return response["result"]
+        return _checked(response, rpcid, self._config, "result")
 
     async def _request_notify(
         self, methodname: str, params: Any, rpcid: Any = None
@@ -423,7 +420,7 @@ class AsyncServerProxy:
             notify=True,
             config=self._config,
         )
-        check_for_errors(await self._run_request(request))
+        _checked(await self._run_request(request))
 
     async def _run_request(self, request: str) -> Any:
         """
@@ -445,7 +442,11 @@ class AsyncServerProxy:
 
         if not body:
             return None
-        return loads(utils.from_bytes(body), self._config)
+        try:
+            text = utils.from_bytes(body)
+        except UnicodeError as ex:
+            raise _invalid_response(ex)
+        return _parse_response(text, self._config)
 
     def __drop(self) -> None:
         """

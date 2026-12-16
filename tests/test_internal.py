@@ -24,6 +24,8 @@ import jsonrpclib
 
 # Tests utilities
 from tests.utilities import (
+    HOSTILE_RESPONSE_TEXTS,
+    HOSTILE_RESPONSES,
     INVALID_CREDENTIALS_URIS,
     UtilityServer,
     sub_test,
@@ -567,6 +569,31 @@ class ClientSafetyTests(unittest.TestCase):
                         )
                     else:
                         self.assertIn("doesn't match", str(error_args))
+
+    def test_hostile_responses(self):
+        """
+        Tests that a malformed response raises a ProtocolError, whatever its
+        content: the server chooses it
+        """
+        config = jsonrpclib.config.Config(check_response_id=False)
+        for response in HOSTILE_RESPONSES:
+            client = jsonrpclib.ServerProxy("http://localhost:1", config=config)
+            client._run_request = lambda request, notify=False: response
+            with sub_test(self, response=response):
+                self.assertRaises(jsonrpclib.ProtocolError, client.ping)
+                try:
+                    # Nothing to read in an empty error: may be accepted
+                    client._notify.ping()
+                except jsonrpclib.ProtocolError:
+                    pass
+        for text in HOSTILE_RESPONSE_TEXTS:
+            with sub_test(self, text=text[:20]):
+                self.assertRaises(
+                    jsonrpclib.ProtocolError,
+                    jsonrpclib.jsonrpc._parse_response,
+                    text,
+                    config,
+                )
 
     def test_batch_matched_by_id(self):
         """

@@ -23,6 +23,24 @@ INVALID_CREDENTIALS_URIS = (
     "http://rpcuser:S3cr#etPass@localhost/",
 )
 
+# Malformed responses a hostile server can send, parsed then as text: the
+# clients must raise a ProtocolError for each one
+HOSTILE_RESPONSES = (
+    5,
+    [1, 2],
+    {"error": 5},
+    {"error": {}},
+    {"error": {"code": [], "message": "x"}},
+    {"jsonrpc": "2.0", "id": None},
+)
+HOSTILE_RESPONSE_TEXTS = (
+    "[" * 100000 + "]" * 100000,
+    '{"result": {"__jsonclass__": 5}, "id": 1}',
+    '{"result": {"__jsonclass__": []}, "id": 1}',
+    '{"result": NaN, "id": 1}',
+    "not json",
+)
+
 # ------------------------------------------------------------------------------
 
 

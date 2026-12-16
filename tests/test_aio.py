@@ -35,7 +35,7 @@ import jsonrpclib.SimpleJSONRPCServer as server_module
 from jsonrpclib import ServerProxy
 from jsonrpclib.jsonrpc import ProtocolError, TransportError
 from jsonrpclib.SimpleJSONRPCServer import SimpleJSONRPCServer
-from tests.utilities import INVALID_CREDENTIALS_URIS
+from tests.utilities import HOSTILE_RESPONSES, INVALID_CREDENTIALS_URIS
 
 # ------------------------------------------------------------------------------
 
@@ -890,6 +890,26 @@ class AioTests(unittest.TestCase):
                     self.assertEqual(await proxy.echo(1), 0)
             finally:
                 server.close()
+
+        self.run_async(scenario())
+
+    def test_hostile_responses(self):
+        """
+        A malformed response raises a ProtocolError, whatever its content
+        """
+        config = jsonrpclib.config.Config(check_response_id=False)
+
+        async def scenario():
+            for response in HOSTILE_RESPONSES:
+                proxy = AsyncServerProxy("http://localhost:1/", config=config)
+
+                async def answer(request, response=response):
+                    return response
+
+                proxy._run_request = answer
+                with self.subTest(response=response):
+                    with self.assertRaises(ProtocolError):
+                        await proxy.ping()
 
         self.run_async(scenario())
 

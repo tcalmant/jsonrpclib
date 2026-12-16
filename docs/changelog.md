@@ -55,6 +55,12 @@ The entries below only describe what is specific to 1.3.
 
 ### Changes
 
+- **Invalid responses.** `ServerProxy`, `MultiCall`, `AsyncServerProxy` and
+  `AsyncMultiCall` raise a `ProtocolError` (`Invalid response (<type>)`) for
+  a response they can't read (invalid JSON or UTF-8, a value which is not a
+  response, a malformed error, a refused `__jsonclass__` entry, too deep),
+  instead of letting a `TypeError`, `ValueError`, `KeyError`, `IndexError`
+  or `RecursionError` escape. `check_for_errors()` itself is unchanged.
 - `orjson` is no longer used, even when installed: it differs from the other
   libraries (integers beyond 64 bits read as floats, NaN written as `null`,
   versions before 3.6.6 abort on some invalid input). `jsonlib.OrJsonHandler`

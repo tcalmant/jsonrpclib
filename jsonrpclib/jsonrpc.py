@@ -155,6 +155,53 @@ def _redacted_host(host):
     return "{0}:***@{1}".format(credentials.partition(":")[0], address)
 
 
+def _invalid_response(ex):
+    """
+    Prepares the error raised for a response the client can't read: only the
+    type of the exception, its message may quote the server data
+    """
+    return ProtocolError("Invalid response ({0})".format(type(ex).__name__))
+
+
+def _parse_response(data, config):
+    """
+    Parses a response, raising a ProtocolError for any invalid content
+
+    :param data: The response string
+    :param config: A JSONRPClib Config instance
+    :return: The parsed response
+    """
+    try:
+        return loads(data, config)
+    except ProtocolError:
+        raise
+    except Exception as ex:
+        raise _invalid_response(ex)
+
+
+def _checked(response, rpcid=None, config=None, key=None):
+    """
+    Checks a response (its ID if a configuration is given, then its error)
+    and gives one of its entries: a malformed response, chosen by the
+    server, raises a ProtocolError like an error response
+
+    :param response: A parsed response
+    :param rpcid: The ID of the request
+    :param config: A JSONRPClib Config instance, to check the ID
+    :param key: The entry to return (None: the response)
+    :return: The response or its entry
+    """
+    try:
+        if config is not None and config.check_response_id:
+            _check_response_id(response, rpcid)
+        check_for_errors(response)
+        return response if key is None else response[key]
+    except ProtocolError:
+        raise
+    except Exception as ex:
+        raise _invalid_response(ex)
+
+
 def _check_uri(parts):
     """
     Refuses a URI whose port is not a number, without quoting it: a password
@@ -783,10 +830,7 @@ class ServerProxy(XMLServerProxy):
         if not response:
             # Only a notification goes unanswered
             raise ProtocolError("Empty response to a call.")
-        if self._config.check_response_id:
-            _check_response_id(response, rpcid)
-        check_for_errors(response)
-        return response["result"]
+        return _checked(response, rpcid, self._config, "result")
 
     def _request_notify(self, methodname, params, rpcid=None):
         """
@@ -805,8 +849,7 @@ class ServerProxy(XMLServerProxy):
             notify=True,
             config=self._config,
         )
-        response = self._run_request(request, notify=True)
-        check_for_errors(response)
+        _checked(self._run_request(request, notify=True))
 
     def _run_request(self, request, notify=False):
         """
@@ -841,8 +884,7 @@ class ServerProxy(XMLServerProxy):
         if not response:
             return None
         else:
-            return_obj = loads(response, self._config)
-            return return_obj
+            return _parse_response(response, self._config)
 
     def __repr__(self):
         """
@@ -1084,8 +1126,7 @@ class MultiCallIterator(object):
         Checks for error and returns the "real" result stored in a MultiCall
         result.
         """
-        check_for_errors(item)
-        return item["result"]
+        return _checked(item, key="result")
 
     def __iter__(self):
         """
@@ -1128,16 +1169,21 @@ def _batch_responses(server, responses, rpcids):
 
     if not isinstance(responses, utils.ListType):
         # A single error answers the whole batch (batch refused, unreadable)
-        check_for_errors(responses)
+        _checked(responses)
         raise ProtocolError("Batch response is not a list.")
 
     # The responses come from the server: the configuration of the proxy
     # tells whether to check them
     config = getattr(server, "_config", jsonrpclib.config.DEFAULT)
     if config.check_response_id:
-        responses = _match_batch_responses(
-            responses, [rpcid for rpcid in rpcids if rpcid is not None]
-        )
+        try:
+            responses = _match_batch_responses(
+                responses, [rpcid for rpcid in rpcids if rpcid is not None]
+            )
+        except ProtocolError:
+            raise
+        except Exception as ex:
+            raise _invalid_response(ex)
     return responses
 
 
