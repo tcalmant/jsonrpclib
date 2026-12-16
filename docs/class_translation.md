@@ -342,6 +342,11 @@ quadratic in its size to build: Python only randomizes the hashes of `str`
 and `bytes`. A set, or the converted keys of a dictionary, holding more than
 `typed.MAX_HASH_COLLISIONS` (64) distinct values of the same hash is
 therefore refused.
+A Pydantic model validates the value itself, outside these limits: the value
+it is given is only checked for the same hash collisions, in its lists and
+in its integer keys. The model has to bound the rest when the peer is not
+trusted: sizes (`max_length`), `Decimal` digits and exponents, and `NaN` or
+infinities given as strings (`allow_inf_nan=False`).
 Unsupported annotations, like `Callable`, raise a
 `jsonrpclib.typed.AnnotationError` (a `TypeError`) on the server: an internal
 error for the peer.

@@ -923,8 +923,42 @@ def _is_pydantic_class(target):
     )
 
 
+def _check_pydantic_input(value, path):
+    """
+    Applies the hash collision bound to what a Pydantic model could turn
+    into a set or a dictionary of integers: Pydantic builds them itself,
+    outside the checks of this module
+
+    :raise ConversionError: Too many hash collisions
+    """
+    # Iterative: the depth is chosen by the peer
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            # Lax mode turns the digit keys into integers
+            _check_hashes(
+                [
+                    int(key)
+                    for key in item
+                    if isinstance(key, str)
+                    and 0 < len(key) <= MAX_DECIMAL_DIGITS
+                    and key.lstrip("-").isdigit()
+                ],
+                path,
+            )
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            _check_hashes(
+                [entry for entry in item if type(entry) in (int, float)],
+                path,
+            )
+            stack.extend(item)
+
+
 def _convert_pydantic(value, target, path):
     validate = getattr(target, "model_validate", None) or target.parse_obj
+    _check_pydantic_input(value, path)
     try:
         return validate(value)
     except (TypeError, ValueError):

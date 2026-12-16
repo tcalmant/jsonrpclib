@@ -28,6 +28,10 @@ The entries below only describe what is specific to 1.3.
   value: within the conversion budget, a request of a few dozen kilobytes
   cost seconds of CPU, the time growing with the square of its size. A union
   now tries each member at most once per value during a call.
+- **Pydantic models.** Pydantic builds the sets and dictionaries of a model
+  itself: with `use_annotations`, the value given to a model is now checked
+  for the same hash collisions first. The other limits of the conversion
+  don't apply to a model (see {doc}`class_translation`).
 - **Flags.** The standard library keeps the object a `Flag` or `IntFlag`
   class builds for each value, without limit. A flag, given as a parameter
   with `use_annotations` or registered for `jsonclass`, now only accepts the

@@ -1357,3 +1357,25 @@ class PydanticTests(unittest.TestCase):
         with self.assertRaises(ConversionError) as ctx:
             convert({"value": "secret"}, Model)
         self.assertNotIn("secret", str(ctx.exception))
+
+    def test_hash_collisions(self):
+        """
+        Pydantic builds its sets and dictionaries itself: the values of the
+        same hash are refused before
+        """
+
+        class Model(BaseModel):
+            items: Set[int]
+            table: Dict[int, int]
+
+        self.assertEqual(
+            convert({"items": [1, 2], "table": {"3": 4}}, Model).table, {3: 4}
+        )
+        for value in (
+            {"items": COLLIDING, "table": {}},
+            {"items": [], "table": {str(k): 1 for k in COLLIDING}},
+        ):
+            with self.subTest(value=sorted(value)):
+                with self.assertRaises(ConversionError) as ctx:
+                    convert(value, Model)
+                self.assertIn("hash collisions", str(ctx.exception))
