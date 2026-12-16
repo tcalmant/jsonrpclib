@@ -587,17 +587,17 @@ class AsyncServerProxy:
 
         :return: The body (bytes)
         """
-        chunks = []
-        total = 0
+        # A single buffer: a list of tiny bytes objects costs far more memory
+        # than the size limit counts
+        body = bytearray()
         while True:
             data = await self.__reader.read(MAX_HEADER_SIZE)
             if not data:
-                return b"".join(chunks)
+                return bytes(body)
 
-            total += len(data)
-            if _exceeds(total, self.__max_response_size):
+            body += data
+            if _exceeds(len(body), self.__max_response_size):
                 raise ProtocolError("Response too large")
-            chunks.append(data)
 
     async def __read_chunked(self) -> bytes:
         """
@@ -606,7 +606,8 @@ class AsyncServerProxy:
         :return: The decoded body (bytes)
         """
         reader = self.__reader
-        chunks = []
+        # A single buffer, as in __read_until_eof()
+        body = bytearray()
         total = 0
         while True:
             line = await reader.readuntil(b"\r\n")
@@ -622,7 +623,7 @@ class AsyncServerProxy:
             if _exceeds(total, self.__max_response_size):
                 raise ProtocolError("Response too large")
 
-            chunks.append(await reader.readexactly(size))
+            body += await reader.readexactly(size)
             if await reader.readexactly(2) != b"\r\n":
                 raise ProtocolError("Invalid chunk end")
 
@@ -635,7 +636,7 @@ class AsyncServerProxy:
             if _exceeds(total, self.__max_response_size):
                 raise ProtocolError("Response too large")
 
-        return b"".join(chunks)
+        return bytes(body)
 
 
 class AsyncMultiCall(MultiCall):

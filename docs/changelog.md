@@ -26,6 +26,10 @@ The entries below only describe what is specific to 1.3.
 - **Flags.** With `use_annotations`, a `Flag` or `IntFlag` parameter only
   accepts the combinations of the values of its members: the class kept a
   new member for each other integer received, without limit.
+- **asyncio client memory.** `AsyncServerProxy` kept each part of a response
+  read in pieces (chunked, or sent slowly) as a separate object: a response
+  in one-byte chunks cost about 85 times `max_response_size` in memory. The
+  body is now read into a single buffer.
 
 ### Changes
 

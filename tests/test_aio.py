@@ -15,6 +15,7 @@ import json
 import socket
 import struct
 import threading
+import tracemalloc
 import unittest
 
 try:
@@ -893,38 +894,52 @@ class AioTests(unittest.TestCase):
 
     def test_chunked_response(self):
         """
-        The client decodes chunked responses
+        The client decodes chunked responses, in memory proportional to the
+        body even with chunks of one byte
         """
-        payload = b'{"jsonrpc": "2.0", "result": 42, "id": 1}'
-        chunks = b"".join(
-            b"%x\r\n%s\r\n" % (len(part), part)
-            for part in (payload[:10], payload[10:])
-        )
-        response = (
-            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
-            + chunks
-            + b"0\r\nX-Trailer: 1\r\n\r\n"
-        )
+        result = "x" * 50000
+        payload = json.dumps({"jsonrpc": "2.0", "result": result, "id": 1})
+        payload = payload.encode()
+        for name, parts in (
+            ("two chunks", (payload[:10], payload[10:])),
+            ("tiny chunks", [payload[i : i + 1] for i in range(len(payload))]),
+        ):
+            chunks = b"".join(
+                b"%x\r\n%s\r\n" % (len(part), part) for part in parts
+            )
+            response = (
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                + chunks
+                + b"0\r\nX-Trailer: 1\r\n\r\n"
+            )
 
-        async def handle(reader, writer):
-            await reader.readuntil(b"\r\n\r\n")
-            writer.write(response)
-            await writer.drain()
-            writer.close()
+            async def handle(reader, writer):
+                await reader.readuntil(b"\r\n\r\n")
+                writer.write(response)
+                await writer.drain()
+                writer.close()
 
-        async def scenario():
-            server = await asyncio.start_server(handle, HOST, 0)
-            try:
-                host, port = server.sockets[0].getsockname()[:2]
-                url = f"http://{host}:{port}"
-                config = jsonrpclib.config.Config(check_response_id=False)
-                async with AsyncServerProxy(url, config=config) as proxy:
-                    self.assertEqual(await proxy.answer(), 42)
-            finally:
-                server.close()
-                await server.wait_closed()
+            async def scenario():
+                server = await asyncio.start_server(handle, HOST, 0)
+                try:
+                    host, port = server.sockets[0].getsockname()[:2]
+                    url = f"http://{host}:{port}"
+                    config = jsonrpclib.config.Config(check_response_id=False)
+                    async with AsyncServerProxy(url, config=config) as proxy:
+                        tracemalloc.start()
+                        try:
+                            self.assertEqual(await proxy.answer(), result)
+                            peak = tracemalloc.get_traced_memory()[1]
+                        finally:
+                            tracemalloc.stop()
+                    # A list of one-byte chunks cost about 85 times the body
+                    self.assertLess(peak, 10 * len(payload))
+                finally:
+                    server.close()
+                    await server.wait_closed()
 
-        self.run_async(scenario())
+            with self.subTest(name):
+                self.run_async(scenario())
 
     def test_proxy_arguments(self):
         """
