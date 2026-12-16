@@ -9,6 +9,7 @@ Tests to verify the additional headers feature
 # Standard library
 import contextlib
 import errno
+import logging
 import re
 import socket
 import sys
@@ -32,7 +33,7 @@ from jsonrpclib.SimpleJSONRPCServer import (
 from jsonrpclib.utils import from_bytes
 
 # Tests utilities
-from tests.utilities import UtilityServer, raw_post, sub_test
+from tests.utilities import ListHandler, UtilityServer, raw_post, sub_test
 
 # ------------------------------------------------------------------------------
 
@@ -495,7 +496,20 @@ class RequestFilterTests(unittest.TestCase):
             ("Content-Type: Application/JSONRequest\r\n", b"200"),
         ):
             with sub_test(self, headers=headers):
-                self.assertIn(status, self.post(port, headers))
+                handler = ListHandler()
+                logger = logging.getLogger("jsonrpclib.SimpleJSONRPCServer")
+                logger.addHandler(handler)
+                try:
+                    self.assertIn(status, self.post(port, headers))
+                finally:
+                    logger.removeHandler(handler)
+
+                # A refusal is logged, without the headers of the peer
+                logged = handler.get_text()
+                self.assertEqual(
+                    "Refused a request" in logged, status != b"200"
+                )
+                self.assertNotIn("evil", logged)
 
         # The content type of the configuration is accepted too
         config = jsonrpclib.config.Config(content_type="application/x-rpc")

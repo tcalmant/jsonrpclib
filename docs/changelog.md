@@ -55,6 +55,10 @@ The entries below only describe what is specific to 1.3.
 
 ### Changes
 
+- **Refused requests are logged.** The synchronous request handler and the
+  asyncio server log a warning for each request they refuse before reading
+  it (`403`, `411`, `413`, `415`...), with the address of the client, the
+  status and its reason, never the headers of the request.
 - **Invalid responses.** `ServerProxy`, `MultiCall`, `AsyncServerProxy` and
   `AsyncMultiCall` raise a `ProtocolError` (`Invalid response (<type>)`) for
   a response they can't read (invalid JSON or UTF-8, a value which is not a

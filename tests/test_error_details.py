@@ -38,7 +38,7 @@ from jsonrpclib.SimpleJSONRPCServer import (
 from jsonrpclib.utils import to_bytes
 
 # Tests utilities
-from tests.utilities import raw_post, response_body, sub_test
+from tests.utilities import ListHandler, raw_post, response_body, sub_test
 
 # ------------------------------------------------------------------------------
 
@@ -56,33 +56,6 @@ def boom():
     A method which fails, like any real method eventually does
     """
     raise ValueError("db password is {0}".format(SECRET))
-
-
-class ListHandler(logging.Handler):
-    """
-    Keeps the log records, to check what the server logged
-    """
-
-    def __init__(self):
-        """
-        Sets up members
-        """
-        logging.Handler.__init__(self)
-        self.records = []
-
-    def emit(self, record):
-        """
-        Stores the record
-        """
-        self.records.append(record)
-
-    def get_text(self):
-        """
-        Returns the formatted content of all records, including the tracebacks
-
-        :return: The text of the stored log records
-        """
-        return "\n".join(self.format(record) for record in self.records)
 
 
 # ------------------------------------------------------------------------------

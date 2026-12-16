@@ -8,6 +8,7 @@ Tests utility classes
 
 # Standard library
 import contextlib
+import logging
 import socket
 import threading
 
@@ -42,6 +43,33 @@ HOSTILE_RESPONSE_TEXTS = (
 )
 
 # ------------------------------------------------------------------------------
+
+
+class ListHandler(logging.Handler):
+    """
+    Keeps the log records, to check what the server logged
+    """
+
+    def __init__(self):
+        """
+        Sets up members
+        """
+        logging.Handler.__init__(self)
+        self.records = []
+
+    def emit(self, record):
+        """
+        Stores the record
+        """
+        self.records.append(record)
+
+    def get_text(self):
+        """
+        Returns the formatted content of all records, including the tracebacks
+
+        :return: The text of the stored log records
+        """
+        return "\n".join(self.format(record) for record in self.records)
 
 
 @contextlib.contextmanager

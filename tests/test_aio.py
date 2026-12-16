@@ -499,7 +499,17 @@ class AioTests(unittest.TestCase):
                 address = server.server_address
                 for data, status in cases:
                     with self.subTest(request=data[:40]):
-                        response = await exchange(address, data)
+                        if status not in (b" 403 ", b" 415 "):
+                            response = await exchange(address, data)
+                        else:
+                            # Logged, without the headers of the peer
+                            with self.assertLogs(
+                                "jsonrpclib", "WARNING"
+                            ) as log:
+                                response = await exchange(address, data)
+                            logged = "".join(log.output)
+                            self.assertIn("Refused a request", logged)
+                            self.assertNotIn("evil", logged)
                         self.assertIn(status, response.split(b"\r\n")[0])
 
                 # Host check, against DNS rebinding

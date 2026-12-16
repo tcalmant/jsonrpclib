@@ -274,6 +274,13 @@ class SimpleJSONRPCRequestHandler(SimpleXMLRPCRequestHandler):
         :param message: Description of the error, sent to the client
         :param config: A JSONRPClib Config instance
         """
+        # The message is ours: no header value of the peer reaches the logs
+        _logger.warning(
+            "Refused a request from %s: %d %s",
+            self.client_address[0],
+            status,
+            message,
+        )
         fault = Fault(-32600, message, config=config)
         response = utils.to_bytes(fault.response())
 

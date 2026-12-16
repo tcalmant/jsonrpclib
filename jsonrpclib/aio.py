@@ -1064,6 +1064,14 @@ class AsyncJSONRPCServer(AsyncJSONRPCDispatcher):
         Sends an HTTP error with a JSON-RPC error as body, as the synchronous
         handler does, and asks to end the connection: its input stays unread
         """
+        # The message is ours: no header value of the peer reaches the logs
+        peer = writer.get_extra_info("peername")
+        _logger.warning(
+            "Refused a request from %s: %d %s",
+            peer[0] if peer else "?",
+            status,
+            message,
+        )
         fault = Fault(-32600, message, config=self.json_config)
         await self._send(writer, status, fault.response())
         return False
