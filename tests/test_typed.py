@@ -395,6 +395,13 @@ class ConvertTests(unittest.TestCase):
             len(wide._value2member_map_), 16 + jsonclass.MAX_FLAG_COMBINATIONS
         )
 
+        # Deeper than the stack, on the client side too
+        node = 1
+        for _ in range(sys.getrecursionlimit() * 2):
+            node = {"left": node, "right": 1}
+        with self.assertRaises(ConversionError):
+            convert(node, Expr)
+
         # A lower bound set on jsonclass applies to the annotations too
         self.assertEqual(convert("1e20", Decimal), Decimal("1e20"))
         bound = jsonclass.MAX_DECIMAL_EXPONENT
@@ -851,6 +858,19 @@ class DispatcherTests(unittest.TestCase):
                 self.assertIn("-32602", answer)
                 self.assertEqual("empty name" in answer, details)
                 self.assertIn("empty name", "".join(logs.output))
+
+    @unittest.skipIf(sys.version_info < (3, 14), "Lazy annotations: 3.14+")
+    def test_lazy_annotations(self):
+        """
+        Unresolvable lazy annotations leave the parameters unconverted, as
+        string annotations do, instead of failing each call
+        """
+        namespace = {}
+        exec("def lazy(name: Undefined) -> str:\n    return name", namespace)
+        dispatcher = self.make_dispatcher()
+        dispatcher.register_function(namespace["lazy"])
+        with self.assertLogs("jsonrpclib", "WARNING"):
+            self.assertEqual(dispatcher._dispatch("lazy", ["a"]), "a")
 
     def test_deep_nesting_log(self):
         """A value nested by the peer beyond the stack logs a single line"""

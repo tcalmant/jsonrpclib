@@ -1016,6 +1016,10 @@ def convert(
             return convert(
                 value, target_type, path, converters, allow_private_attributes
             )
+        except RecursionError:
+            # The depth of a value may be chosen by a server: caught once,
+            # here, as convert_params() does for the parameters of a call
+            raise ConversionError(path, "too deeply nested")
         finally:
             _BUDGET.reset(token)
 
@@ -1255,7 +1259,13 @@ def convert_params(
         return _load(params, "params")
 
     # Python 2 functions have no annotations
-    if not getattr(func, "__annotations__", None):
+    try:
+        annotated = bool(getattr(func, "__annotations__", None))
+    except Exception:
+        # Python 3.14+: lazy annotations naming an undefined name raise when
+        # read; _type_hints() warns about them, once
+        annotated = True
+    if not annotated:
         return _load(params, "params")
 
     if not SUPPORTED:
